@@ -172,6 +172,7 @@ textarea.txt{width:100%;resize:vertical;min-height:84px;font:inherit;line-height
 <input type="file" id="file" accept="image/*" hidden>
 <input type="file" id="file3d" hidden>
 <input type="file" id="fileProj" hidden>
+<input type="file" id="fileProjAdd" hidden>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="modal"></div>
 <script>
@@ -2992,7 +2993,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.23.1';
+  var VERSION = '1.24';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -6729,6 +6730,79 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     requestAnimationFrame(function () { size2d(); if (GS().length) fit2d(G.bbox(GS().map(outline))); render2d(); });
     toast('Opened ' + (d.name || 'project') + ' (' + S.shapes.length + ' object' + (S.shapes.length === 1 ? '' : 's') + ').', 4000);
   }
+  function addProjectFile(file) {
+    file.text().then(function (t) {
+      var d = JSON.parse(t);
+      if (!d || d.app !== 'PrintSketch' || !Array.isArray(d.shapes)) throw new Error('This is not a PrintSketch project file.');
+      if (!d.shapes.length) return toast('That project is empty.');
+      var m = $('#modal'), nm = esc(d.name || 'that project'), np = (d.plates || []).length || 1;
+      m.innerHTML = '<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="apt"><h2 id="apt">Add \u201c' + nm + '\u201d</h2>' +
+        '<p class="note">' + d.shapes.filter(function (x) { return x.kind !== 'decal' && x.kind !== 'conn'; }).length + ' objects' + (np > 1 ? ' on ' + np + ' plates' : '') + '. Everything you have now stays as it is.</p>' +
+        '<div class="btns"><button class="primary" id="apNew">' + (np > 1 ? 'On their own plates' : 'On a new plate') + '</button><button class="ghost" id="apHere">On this plate</button></div>' +
+        '<div class="btns"><button class="ghost" id="apNo">Cancel</button></div></div>';
+      m.classList.add('show');
+      $('#apNo').onclick = function () { m.classList.remove('show'); };
+      $('#apNew').onclick = function () { m.classList.remove('show'); mergeProject(d, 'plates'); };
+      $('#apHere').onclick = function () { m.classList.remove('show'); mergeProject(d, 'here'); };
+    }).catch(function (err) { toast('Could not add that project: ' + (err && err.message ? err.message : err), 6000); });
+  }
+  function mergeProject(d, mode) {
+    snapshot();
+    var src = JSON.parse(JSON.stringify(d.shapes)), idMap = {}, grpMap = {}, plateMap = {}, filMap = {}, full = false;
+    src.forEach(function (x) { idMap[x.id] = S.nextId++; });
+    var newGrp = function (g) { if (g == null) return g; if (!grpMap[g]) { var n; do { n = 1 + Math.floor(Math.random() * 999999999); } while (S.groupNames[n] || S.shapes.some(function (y) { return y.grp === n; })); grpMap[g] = n; } return grpMap[g]; };
+    // filament slots: reuse a slot with the same color, else add one (up to 8)
+    var cols = Array.isArray(d.filaments) ? d.filaments : [];
+    var mapFil = function (f) {
+      if (!f) return f;
+      if (filMap[f] != null) return filMap[f];
+      var c = (cols[f - 1] || '').toUpperCase(), at = c ? S.filaments.findIndex(function (k) { return (k || '').toUpperCase() === c; }) : -1;
+      if (at >= 0) filMap[f] = at + 1;
+      else if (c && S.filaments.length < 8) { S.filaments.push(c); filMap[f] = S.filaments.length; }
+      else { filMap[f] = Math.min(f, S.filaments.length); if (c) full = true; }
+      return filMap[f];
+    };
+    // plates
+    if (mode === 'plates') {
+      var sp = Array.isArray(d.plates) && d.plates.length ? d.plates : [{ id: 1, name: 'Main plate' }], maxId = S.plates.reduce(function (a, p) { return Math.max(a, p.id); }, 0);
+      sp.forEach(function (p) {
+        var name = sp.length > 1 ? (d.name ? d.name + ' \u00b7 ' : '') + p.name : (d.name || p.name), base = name, k = 2;
+        while (S.plates.some(function (q) { return q.name === name; })) name = base + ' ' + k++;
+        maxId++; S.plates.push({ id: maxId, name: name }); plateMap[p.id] = maxId;
+      });
+    }
+    src.forEach(function (x) {
+      x.id = idMap[x.id];
+      if (x.target != null && idMap[x.target] != null) x.target = idMap[x.target];
+      if (x.kind === 'conn') { if (idMap[x.a] != null) x.a = idMap[x.a]; if (idMap[x.b] != null) x.b = idMap[x.b]; }
+      if (Array.isArray(x.seamOf)) x.seamOf = x.seamOf.map(function (i) { return idMap[i] != null ? idMap[i] : i; });
+      if (x.grp != null) x.grp = newGrp(x.grp);
+      x.plate = mode === 'plates' ? (plateMap[x.plate || 1] || plateMap[Object.keys(plateMap)[0]]) : S.plate;
+      if (x.fil) x.fil = mapFil(x.fil);
+      if (Array.isArray(x.pieces)) x.pieces.forEach(function (pc) { if (pc.fil) pc.fil = mapFil(pc.fil); });
+      if (Array.isArray(x.orig)) x.orig.forEach(function (o) { if (o.fil) o.fil = mapFil(o.fil); });
+      if (x.mesh && Array.isArray(x.mesh.fc)) x.mesh.fc = x.mesh.fc.map(function (c) { return c ? mapFil(c) : c; });
+      if (x.h == null) x.h = d.T || 4; if (x.z == null) x.z = 0; if (x.through == null) x.through = true;
+    });
+    Object.keys(d.groupNames || {}).forEach(function (g) { if (grpMap[g]) S.groupNames[grpMap[g]] = d.groupNames[g]; });
+    // on this plate: set it beside what is already there
+    if (mode === 'here') {
+      var here = S.shapes.filter(function (x) { return (x.plate || 1) === S.plate && x.kind !== 'decal' && x.kind !== 'conn'; });
+      var geo = src.filter(function (x) { return x.kind !== 'decal' && x.kind !== 'conn'; });
+      if (here.length && geo.length) {
+        var bh = G.bbox(here.map(outline)), bn = G.bbox(geo.map(outline)), dx = bh.maxX + 10 - bn.minX, dy = bh.minY - bn.minY;
+        geo.forEach(function (x) { mapShape(x, function (px, py) { return [px + dx, py + dy]; }); });
+      }
+    }
+    src.forEach(function (x) { S.shapes.push(x); });
+    gmCache.clear(); groupCache = { key: '', groups: [] };
+    if (mode === 'plates') S.plate = plateMap[(d.plate && plateMap[d.plate]) ? d.plate : Object.keys(plateMap)[0]];
+    S.sel = null; S.multi = [];
+    changed(true);
+    requestAnimationFrame(function () { size2d(); if (GS().length) fit2d(G.bbox(GS().map(outline))); render2d(); update3dIfNeeded(false); });
+    var n = src.filter(function (x) { return x.kind !== 'decal' && x.kind !== 'conn'; }).length;
+    toast('Added ' + n + ' object' + (n === 1 ? '' : 's') + ' from ' + (d.name || 'the project') + (mode === 'plates' ? ' on ' + (Object.keys(plateMap).length > 1 ? 'new plates' : 'a new plate') : '') + '.' + (full ? ' Some colors share a slot: all 8 filament slots are in use.' : ''), 5000);
+  }
   function openProjectFile(file) {
     file.text().then(function (t) { loadProject(JSON.parse(t)); }).catch(function (err) { toast('Could not open that project: ' + (err && err.message ? err.message : err), 6000); });
   }
@@ -6822,7 +6896,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       '<div class="btns"><button class="primary" id="pjSave">Save project</button></div>' +
       '<div class="btns"><button class="ghost" id="pjLib">My parts…</button></div>' +
       '<div class="btns"><button class="ghost" id="pjKeep">Keep in My projects</button><button class="ghost" id="pjMine">My projects…</button></div>' +
-      '<div class="btns"><button class="ghost" id="pjOpen">Open project…</button><button class="danger" id="pjNew">New project</button></div>' +
+      '<div class="btns"><button class="ghost" id="pjOpen">Open project…</button><button class="ghost" id="pjAdd">Add to this project…</button></div>' +
+      '<div class="btns"><button class="danger" id="pjNew">New project</button></div>' +
       '<h3 style="margin:14px 0 6px">Moving to another device</h3><p class="note">One file with your current work, My projects, My parts, your added fonts and your colors and settings.</p>' +
       '<div class="btns"><button class="ghost" id="pjBackup">Back up everything</button><button class="ghost" id="pjRestore">Restore a backup…</button></div>' +
       '<div class="btns"><button class="ghost" id="pjClose">Close</button></div></div>';
@@ -6845,11 +6920,13 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     $('#pjLib').onclick = function () { m.classList.remove('show'); libraryDialog(); };
     $('#pjKeep').onclick = function () { S.projectName = nameIn.value.trim() || 'my-project'; m.classList.remove('show'); keepProject(); };
     $('#pjMine').onclick = function () { m.classList.remove('show'); myProjectsDialog(); };
+    $('#pjAdd').onclick = function () { m.classList.remove('show'); $('#fileProjAdd').click(); };
     $('#pjBackup').onclick = function () { m.classList.remove('show'); backupAll(); };
     $('#pjRestore').onclick = function () { m.classList.remove('show'); var inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.zip,application/zip'; inp.onchange = function () { if (inp.files[0]) restoreBackup(inp.files[0]); }; inp.click(); };
   }
   $('#projBtn').addEventListener('click', projectMenu);
   $('#fileProj').addEventListener('change', function (e) { var f = e.target.files[0]; if (f) openProjectFile(f); e.target.value = ''; });
+  $('#fileProjAdd').addEventListener('change', function (e) { var f = e.target.files[0]; if (f) addProjectFile(f); e.target.value = ''; });
   $('#helpBtn').addEventListener('click', function () {
     var m = $('#modal');
     m.innerHTML = '<div class="dialog" role="dialog" aria-modal="true"><h2>How it works</h2><p class="note">PrintSketch version ' + VERSION + '</p>' +

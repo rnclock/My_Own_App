@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.23.1.** Tap **?** in the app to see which version you have.
+**Version 1.24.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -404,6 +404,7 @@ There are two kinds of saving. A **project** is your work in progress; a **print
 - Your work saves itself on the device as you go, so closing the app loses nothing.
 - Tap **Project** at the top, give it a **Project name** and tap **Save project**. You get a `name.printsketch.json` file with every object, name, hole, color, plate and setting.
 - **Open project…** loads one back, on the tablet or the PC. It replaces what's on screen, so save first.
+- **Add to this project…** brings every object from a project file into the one you have open, keeping names, groups and connections. Choose **On a new plate** (a project with several plates comes in as several new plates) or **On this plate** (it lands beside what's there). Colors you already have reuse their filament slot; new colors get new slots, up to 8. When all 8 are in use, the extra colors share a slot and the app tells you.
 - **New project** clears the screen to start over.
 - **Keep in My projects** keeps the project on screen inside the app on this device, under its name (keeping it again with the same name updates it). **My projects…** lists them with **Open** and **Delete**.
 
