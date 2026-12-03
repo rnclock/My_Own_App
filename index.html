@@ -2993,7 +2993,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.24';
+  var VERSION = '1.24.1';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -3076,6 +3076,17 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
 
   /* ---------------- shapes ---------------- */
+  function recolorShape(s, nf) {
+    // combined objects carry their color on each piece (and on painted faces): move the main color with it
+    var old = filOf(s);
+    if (Array.isArray(s.pieces) && s.pieces.length) {
+      var fs = s.pieces.map(function (p) { return p.fil || old; }), same = fs.every(function (f) { return f === fs[0]; });
+      if (same) old = fs[0];
+      s.pieces.forEach(function (p) { if ((p.fil || old) === old) p.fil = nf; });
+    }
+    if (s.mesh && s.mesh.fc) { var fc = s.mesh.fc, ch = false; for (var i = 0; i < fc.length; i++) if (fc[i] === old) { fc[i] = nf; ch = true; } if (ch) touch(s); }
+    s.fil = nf; touch(s);
+  }
   function filOf(s) { var i = Math.min(Math.max(1, s.fil || 1), S.filaments.length); return i; }
   function filColor(i) { return S.filaments[Math.min(Math.max(1, i), S.filaments.length) - 1] || '#F5A04A'; }
   function lum(hex) { var c = hex.replace('#', ''); var r = parseInt(c.substr(0, 2), 16), g = parseInt(c.substr(2, 2), 16), b = parseInt(c.substr(4, 2), 16); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; }
@@ -6372,7 +6383,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     if ((a = t.getAttribute('data-fcurvestep')) && t.closest('#panel')) { var at = a.slice(7), fc2 = fontTarget(at); if (fc2) { snapshot(); fc2.font = fontOf(fc2.font); fc2.font.curve = Math.max(-340, Math.min(340, fc2.font.curve + +t.getAttribute('data-d'))); if (at === 'inlay') fitInlay(true); changed(true); } return; }
     if ((a = t.getAttribute('data-fstyle')) && t.closest('#panel')) { var fs2 = fontTarget(a); if (fs2) { if (a === 'decal') snapshot(); fs2.font = fontOf(fs2.font); var kk = t.getAttribute('data-v'); fs2.font[kk] = !fs2.font[kk]; if (a === 'inlay') fitInlay(true); changed(true); } return; }
     if ((a = t.getAttribute('data-mfil'))) { snapshot(); selList().forEach(function (x) { if (x.role !== 'hole') x.fil = +a; }); S.fil = +a; changed(true); return; }
-    if ((a = t.getAttribute('data-fil'))) { var sf = shapeById(S.sel); if (sf) { snapshot(); sf.fil = +a; S.fil = +a; changed(true); } return; }
+    if ((a = t.getAttribute('data-fil'))) { var sf = shapeById(S.sel); if (sf) { snapshot(); recolorShape(sf, +a); S.fil = +a; changed(true); } return; }
     if ((a = t.getAttribute('data-act'))) { if (a === 'font-rm') fontRmName = t.getAttribute('data-v'); act(a); }
   });
   function act(a) {
