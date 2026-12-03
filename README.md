@@ -1,6 +1,6 @@
 # PrintSketch
 
-**Version 1.25.1**
+**Version 1.25.2**
 
 📖 **[User guide](USER_GUIDE.md)**: how to use every feature of PrintSketch.
 

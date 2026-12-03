@@ -3052,7 +3052,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.25.1';
+  var VERSION = '1.25.2';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -7024,7 +7024,9 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     $('#pjNew').onclick = function () {
       m.classList.remove('show');
       confirmBox('Start a new, empty project? What is on screen now will be cleared.', function () {
-        snapshot(); S.shapes = []; S.sel = null; traceSess = null; S.projectName = 'my-project'; changed(true);
+        snapshot(); S.shapes = []; S.sel = null; S.multi = []; traceSess = null; S.projectName = 'my-project';
+        S.plates = [{ id: 1, name: 'Main plate' }]; S.plate = 1; S.groupNames = {}; hingeCache = null; gmCache.clear(); groupCache = { key: '', groups: [] };
+        changed(true);
       }, 'Start new');
     };
     $('#pjClose').onclick = function () { m.classList.remove('show'); };
