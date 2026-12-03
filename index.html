@@ -2795,6 +2795,7 @@ var G = (function () {
     var tryCollapse = function (u, v, x, y, z) {
       // faces around both ends; the ones holding both go away
       var fu = vf[u], fv = vf[v], shared = [], k;
+      if (fu.length + fv.length > 96) return false; // keep very busy points (the middle of a fan) from slowing everything down
       for (k = 0; k < fu.length; k++) if (alive[fu[k]] && faceHas(fu[k], v)) shared.push(fu[k]);
       if (shared.length !== 2) return false;
       // link condition: the ends may share only the two opposite corners
@@ -3221,7 +3222,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.27';
+  var VERSION = '1.27.1';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
