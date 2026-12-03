@@ -2656,40 +2656,62 @@ var G = (function () {
   }
   /* one 3MF with several Bambu Studio plates. plates: [{name, objects:[{name, parts:[{name, mesh, color, fil}]}]}].
      Bambu lays plates out in a grid, each bed size x 1.2 apart, left to right then downwards; each plate's objects are moved onto their plate. */
-  function threeMFPlates(projName, plates, bed) {
+  /* one 3MF with several Bambu Studio plates, written the way Bambu Studio writes its own projects (tested in Bambu Studio 2.9 on a P2S):
+     each object in its own file, placed by its build item, plates listed in model_settings, and basic P2S settings with the filament colors.
+     plates: [{name, objects:[{name, parts:[{name, mesh, color, fil}]}]}]. Plates sit in Bambu's grid, each bed size x 1.2 apart. */
+  function threeMFPlates(projName, plates, bed, filColors) {
     bed = bed || 256;
     var stride = bed * 1.2, cols = Math.max(1, Math.ceil(Math.sqrt(plates.length)));
-    var mats = [], matIx = {}, res = [], items = [], cfgObjs = [], cfgPlates = [], nextId = 2, ident = 1000;
-    plates.forEach(function (pl) { pl.objects.forEach(function (o) { o.parts.forEach(function (p) { var k = (p.fil || 1) + '|' + (p.color || '#CCCCCC').toUpperCase(); if (matIx[k] == null) { matIx[k] = mats.length; mats.push('<base name="Filament ' + (p.fil || 1) + '" displaycolor="' + (p.color || '#CCCCCC').toUpperCase() + 'FF"/>'); } }); }); });
-    res.push('<basematerials id="1">' + mats.join('') + '</basematerials>');
+    var NS = 'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p"';
+    var hex = function (n) { var h = '0123456789abcdef', o = ''; for (var i = 0; i < n; i++) o += h[Math.floor(Math.random() * 16)]; return o; };
+    var uid = function () { return hex(8) + '-' + hex(4) + '-4' + hex(3) + '-a' + hex(3) + '-' + hex(12); };
+    var f4 = function (x) { return (Math.round(x * 1e4) / 1e4).toString(); };
+    var files = [], top = [], items = [], rels = [], cfgObjs = [], cfgPlates = [], nextId = 1, fileNo = 1, ident = 100, maxFil = 1;
     plates.forEach(function (pl, pi) {
       var col = pi % cols, row = Math.floor(pi / cols), ox = col * stride, oy = -row * stride;
-      var bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-      pl.objects.forEach(function (o) { o.parts.forEach(function (p) { var b = p.mesh.bounds(); for (var k = 0; k < 3; k++) { bb[k] = Math.min(bb[k], b[k]); bb[k + 3] = Math.max(bb[k + 3], b[k + 3]); } }); });
-      var dx = ox + bed / 2 - (bb[0] + bb[3]) / 2, dy = oy + bed / 2 - (bb[1] + bb[4]) / 2, dz = isFinite(bb[2]) ? -Math.min(0, bb[2]) : 0;
+      var pb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+      pl.objects.forEach(function (o) { o.parts.forEach(function (p) { var b = p.mesh.bounds(); for (var k = 0; k < 3; k++) { pb[k] = Math.min(pb[k], b[k]); pb[k + 3] = Math.max(pb[k + 3], b[k + 3]); } }); });
+      var sx = ox + bed / 2 - (pb[0] + pb[3]) / 2, sy = oy + bed / 2 - (pb[1] + pb[4]) / 2, sz = isFinite(pb[2]) ? -Math.min(0, pb[2]) : 0;
       var inst = [];
       pl.objects.forEach(function (o) {
-        var comps = [], partIds = [];
+        var ob = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+        o.parts.forEach(function (p) { var b = p.mesh.bounds(); for (var k = 0; k < 3; k++) { ob[k] = Math.min(ob[k], b[k]); ob[k + 3] = Math.max(ob[k + 3], b[k + 3]); } });
+        var cx = (ob[0] + ob[3]) / 2, cy = (ob[1] + ob[4]) / 2, cz = (ob[2] + ob[5]) / 2;
+        var path = '/3D/Objects/object_' + (fileNo++) + '.model', meshObjs = [], comps = [], parts = [];
         o.parts.forEach(function (p) {
-          var id = nextId++, m = new Mesh(); m.v = p.mesh.v.slice(); m.f = p.mesh.f; m.transform(function (x, y, z) { return [x + dx, y + dy, z + dz]; });
-          res.push('<object id="' + id + '" name="' + esc(p.name) + '" type="model" pid="1" pindex="' + matIx[(p.fil || 1) + '|' + (p.color || '#CCCCCC').toUpperCase()] + '">' + meshXml(m, p.fil) + '</object>');
-          comps.push('<component objectid="' + id + '"/>'); partIds.push([id, p]);
+          var id = nextId++, m = new Mesh(); m.v = p.mesh.v.slice(); m.f = p.mesh.f; m.transform(function (x, y, z) { return [x - cx, y - cy, z - cz]; });
+          maxFil = Math.max(maxFil, p.fil || 1);
+          meshObjs.push('  <object id="' + id + '" p:UUID="' + uid() + '" type="model">\n' + meshXml(m) + '\n  </object>');
+          comps.push('    <component p:path="' + path + '" objectid="' + id + '" p:UUID="' + uid() + '" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>');
+          parts.push('    <part id="' + id + '" subtype="normal_part">\n      <metadata key="name" value="' + esc(p.name) + '"/>\n      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n      <metadata key="extruder" value="' + (p.fil || 1) + '"/>\n    </part>');
         });
-        var top = nextId++;
-        res.push('<object id="' + top + '" name="' + esc(o.name) + '" type="model"><components>' + comps.join('') + '</components></object>');
-        items.push('<item objectid="' + top + '" printable="1"/>');
-        cfgObjs.push('  <object id="' + top + '">\n    <metadata key="name" value="' + esc(o.name) + '"/>\n    <metadata key="extruder" value="' + (o.parts[0] ? (o.parts[0].fil || 1) : 1) + '"/>\n' +
-          partIds.map(function (q) { return '    <part id="' + q[0] + '" subtype="normal_part">\n      <metadata key="name" value="' + esc(q[1].name) + '"/>\n      <metadata key="extruder" value="' + (q[1].fil || 1) + '"/>\n    </part>\n'; }).join('') + '  </object>\n');
-        inst.push('    <model_instance>\n      <metadata key="object_id" value="' + top + '"/>\n      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="' + (ident++) + '"/>\n    </model_instance>\n');
+        files.push({ name: path.slice(1), data: '<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" ' + NS + '>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <resources>\n' + meshObjs.join('\n') + '\n </resources>\n <build/>\n</model>\n' });
+        rels.push(' <Relationship Target="' + path + '" Id="rel-' + fileNo + '" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>');
+        var tid = nextId++;
+        top.push('  <object id="' + tid + '" p:UUID="' + uid() + '" type="model">\n   <components>\n' + comps.join('\n') + '\n   </components>\n  </object>');
+        items.push('  <item objectid="' + tid + '" p:UUID="' + uid() + '" transform="1 0 0 0 1 0 0 0 1 ' + f4(cx + sx) + ' ' + f4(cy + sy) + ' ' + f4(cz + sz) + '" printable="1"/>');
+        cfgObjs.push('  <object id="' + tid + '">\n    <metadata key="name" value="' + esc(o.name) + '"/>\n    <metadata key="extruder" value="' + ((o.parts[0] && o.parts[0].fil) || 1) + '"/>\n' + parts.join('\n') + '\n  </object>');
+        inst.push('    <model_instance>\n      <metadata key="object_id" value="' + tid + '"/>\n      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="' + (ident++) + '"/>\n    </model_instance>');
       });
-      cfgPlates.push('  <plate>\n    <metadata key="plater_id" value="' + (pi + 1) + '"/>\n    <metadata key="plater_name" value="' + esc(pl.name || '') + '"/>\n    <metadata key="locked" value="false"/>\n' + inst.join('') + '  </plate>\n');
+      cfgPlates.push('  <plate>\n    <metadata key="plater_id" value="' + (pi + 1) + '"/>\n    <metadata key="plater_name" value="' + esc(pl.name || '') + '"/>\n    <metadata key="locked" value="false"/>\n' + inst.join('\n') + '\n  </plate>');
     });
-    var model = '<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">' +
-      '<metadata name="Application">PrintSketch</metadata><metadata name="Title">' + esc(projName) + '</metadata><resources>' + res.join('') + '</resources><build>' + items.join('') + '</build></model>';
-    var ct = '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="config" ContentType="text/xml"/></Types>';
-    var rels = '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>';
-    var cfg = '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' + cfgObjs.join('') + cfgPlates.join('') + '</config>\n';
-    return zip([{ name: '[Content_Types].xml', data: ct }, { name: '_rels/.rels', data: rels }, { name: '3D/3dmodel.model', data: model }, { name: 'Metadata/model_settings.config', data: cfg }]);
+    var cols8 = (filColors && filColors.length ? filColors : ['#F2F2F2']).slice(0, 8).map(function (c) { return String(c).toUpperCase(); });
+    while (cols8.length < maxFil) cols8.push('#F2F2F2');
+    var nF = cols8.length, rep = function (v) { var a = []; for (var i = 0; i < nF; i++) a.push(v); return a; };
+    var settings = { version: '02.09.02.62', from: 'project', name: 'project_settings', printer_technology: 'FFF',
+      printer_model: 'Bambu Lab P2S', printer_settings_id: 'Bambu Lab P2S 0.4 nozzle', printer_variant: '0.4',
+      print_settings_id: '0.20mm Standard @BBL P2S', default_print_profile: '0.20mm Standard @BBL P2S',
+      filament_settings_id: rep('Bambu PLA Basic @BBL P2S'), filament_type: rep('PLA'), filament_colour: cols8,
+      nozzle_diameter: ['0.4'], printable_area: ['0x0', bed + 'x0', bed + 'x' + bed, '0x' + bed], printable_height: '256', different_settings_to_system: ['', '', ''] };
+    var model = '<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" ' + NS + '>\n <metadata name="Application">BambuStudio-02.09.02.62</metadata>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <metadata name="Title">' + esc(projName) + '</metadata>\n <resources>\n' + top.join('\n') + '\n </resources>\n <build p:UUID="' + uid() + '">\n' + items.join('\n') + '\n </build>\n</model>\n';
+    var ct = '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n <Default Extension="png" ContentType="image/png"/>\n <Default Extension="gcode" ContentType="text/x.gcode"/>\n</Types>\n';
+    var rel0 = '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n</Relationships>\n';
+    var out = [{ name: '[Content_Types].xml', data: ct }, { name: '_rels/.rels', data: rel0 }, { name: '3D/3dmodel.model', data: model },
+      { name: '3D/_rels/3dmodel.model.rels', data: '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n' + rels.join('\n') + '\n</Relationships>\n' }].concat(files);
+    out.push({ name: 'Metadata/model_settings.config', data: '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n' + cfgObjs.join('\n') + '\n' + cfgPlates.join('\n') + '\n</config>\n' });
+    out.push({ name: 'Metadata/project_settings.config', data: JSON.stringify(settings, null, 4) });
+    out.push({ name: 'Metadata/slice_info.config', data: '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <header>\n    <header_item key="X-BBL-Client-Type" value="slicer"/>\n    <header_item key="X-BBL-Client-Version" value="02.09.02.62"/>\n  </header>\n</config>\n' });
+    return zip(out);
   }
   var crcTable = (function () { var t = new Uint32Array(256); for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
   function crc32(u8) { var c = 0xFFFFFFFF; for (var i = 0; i < u8.length; i++) c = crcTable[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
@@ -3030,7 +3052,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.25';
+  var VERSION = '1.25.1';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -5841,7 +5863,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     return out;
   }
   function deliverPlates(base, plates) {
-    var mf = G.threeMFPlates(base, plates, 256);
+    var mf = G.threeMFPlates(base, plates, 256, S.filaments);
     if (DL) {
       DL.save({ filename: base + '.zip', data: new Blob([G.zip([{ name: base + '.3mf', data: mf }])]) }).then(function () {
         toast('Saved ' + base + '.zip with ' + plates.length + ' plates. Unzip it and open the .3mf in Bambu Studio.', 6000);
@@ -5895,7 +5917,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     m.querySelectorAll('[data-svp]').forEach(function (b) { b.onclick = function () {
       allPl = b.getAttribute('data-svp') === 'all';
       m.querySelectorAll('[data-svp]').forEach(function (x) { var on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); });
-      $('#svpNote').textContent = allPl ? 'One .3mf with each plate on its own Bambu Studio plate, in order. Name the file after the project.' : 'Only what\u2019s on this plate.';
+      $('#svpNote').textContent = allPl ? 'One .3mf that opens in Bambu Studio as a project with each plate on its own plate, set up for a P2S with PLA and your filament colors.' : 'Only what\u2019s on this plate.';
       if (allPl && (S.projectName && S.projectName !== 'my-project') && inp.value === def) inp.value = S.projectName;
     }; });
     var ok = function () { var n = inp.value.trim(); m.classList.remove('show'); go(n || def || 'printsketch-part'); };
