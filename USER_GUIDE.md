@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.26.** Tap **?** in the app to see which version you have.
+**Version 1.27.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -245,7 +245,8 @@ Each outline is a cross-section of the finished part, a slice straight across it
 
 - **Make it a box** isn't offered for imported models. Use a hole shape or **Cut** instead.
 - Holes and cuts into imported models are worked out in thin 0.2 mm layers, so curved surfaces come out slightly stepped. That matches what the printer does anyway.
-- Very detailed files (over about 300,000 triangles) can be slow on the tablet. The app warns you; simplify them in Bambu Studio first if needed.
+- Very detailed files (over about 300,000 triangles) can be slow on the tablet. Select the model and use **Simplify** in its panel: pick **Fine** (no visible change), **Medium** (good for big imports) or **Strong** (much lighter; curves show small flats), then **Simplify this object**. Flat areas merge with no change, painted color borders stay put, and the model stays closed. Undo brings the original back.
+- **Lighter file** in the save box (on unless you turn it off) does the same while saving, keeping the shape within 0.05 mm. It doesn't change your project, and the message after saving shows how many triangles were left. Use it if Bambu Studio is slow or crashes opening big files.
 
 **Files from Bambu Studio and MakerWorld**
 

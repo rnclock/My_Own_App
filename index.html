@@ -2713,6 +2713,145 @@ var G = (function () {
     out.push({ name: 'Metadata/slice_info.config', data: '<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <header>\n    <header_item key="X-BBL-Client-Type" value="slicer"/>\n    <header_item key="X-BBL-Client-Version" value="02.09.02.62"/>\n  </header>\n</config>\n' });
     return zip(out);
   }
+  /* simplifyMesh: fewer triangles, same shape. Quadric edge collapse (Garland & Heckbert): each step merges the two ends of the
+     edge whose removal moves the surface least, onto one end or the midpoint. Flat areas (the long strips that layered parts are
+     made of) collapse with no change at all; curves keep within maxErr mm. Keeps the mesh closed: no collapse that would pinch it,
+     fold a triangle over or squash one flat. Painted colors (fc) stay with their triangles, and color borders are kept. */
+  function simplifyMesh(m, opts) {
+    opts = opts || {};
+    var maxErr = opts.maxErr != null ? opts.maxErr : 0.02, minFaces = opts.minFaces || 4, t0 = Date.now(), budget = opts.timeLimit || 20000;
+    // weld
+    var map = new Map(), P = [], vid = new Int32Array(m.v.length / 3);
+    for (var i = 0; i < m.v.length / 3; i++) {
+      var x = m.v[i * 3], y = m.v[i * 3 + 1], z = m.v[i * 3 + 2], k = Math.round(x * 1e5) + ',' + Math.round(y * 1e5) + ',' + Math.round(z * 1e5);
+      var j = map.get(k); if (j === undefined) { j = P.length / 3; map.set(k, j); P.push(x, y, z); } vid[i] = j;
+    }
+    var nV = P.length / 3, F = [], FC = [], hasFc = !!m.fc;
+    for (i = 0; i < m.f.length; i += 3) {
+      var a = vid[m.f[i]], b = vid[m.f[i + 1]], c = vid[m.f[i + 2]];
+      if (a === b || b === c || a === c) continue;
+      F.push(a, b, c); FC.push(hasFc ? (m.fc[i / 3] || 0) : 0);
+    }
+    var nF = F.length / 3, alive = new Uint8Array(nF).fill(1), live = nF;
+    var vf = []; for (i = 0; i < nV; i++) vf.push([]);
+    for (i = 0; i < nF; i++) { vf[F[i * 3]].push(i); vf[F[i * 3 + 1]].push(i); vf[F[i * 3 + 2]].push(i); }
+    // quadrics: 10 numbers per vertex
+    var Q = new Float64Array(nV * 10);
+    var addPlane = function (q, o, nx, ny, nz, d, w) {
+      q[o] += w * nx * nx; q[o + 1] += w * nx * ny; q[o + 2] += w * nx * nz; q[o + 3] += w * nx * d;
+      q[o + 4] += w * ny * ny; q[o + 5] += w * ny * nz; q[o + 6] += w * ny * d; q[o + 7] += w * nz * nz; q[o + 8] += w * nz * d; q[o + 9] += w * d * d;
+    };
+    var fnorm = function (f, out) {
+      var a = F[f * 3] * 3, b = F[f * 3 + 1] * 3, c = F[f * 3 + 2] * 3;
+      var ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], wx = P[c] - P[a], wy = P[c + 1] - P[a + 1], wz = P[c + 2] - P[a + 2];
+      out[0] = uy * wz - uz * wy; out[1] = uz * wx - ux * wz; out[2] = ux * wy - uy * wx; return Math.hypot(out[0], out[1], out[2]);
+    };
+    var nrm = [0, 0, 0];
+    for (i = 0; i < nF; i++) {
+      var len = fnorm(i, nrm); if (len < 1e-12) continue;
+      var nx = nrm[0] / len, ny = nrm[1] / len, nz = nrm[2] / len, d = -(nx * P[F[i * 3] * 3] + ny * P[F[i * 3] * 3 + 1] + nz * P[F[i * 3] * 3 + 2]);
+      for (var e = 0; e < 3; e++) addPlane(Q, F[i * 3 + e] * 10, nx, ny, nz, d, 1);
+    }
+    // color borders: a strong perpendicular plane along each edge where the paint changes, so they stay put
+    if (hasFc) {
+      var edgeCol = new Map();
+      for (i = 0; i < nF; i++) for (e = 0; e < 3; e++) {
+        var u = F[i * 3 + e], v = F[i * 3 + (e + 1) % 3], key = u < v ? u + ',' + v : v + ',' + u, prev = edgeCol.get(key);
+        if (prev === undefined) edgeCol.set(key, [FC[i], i]);
+        else if (prev[0] !== FC[i]) {
+          len = fnorm(i, nrm); if (len < 1e-12) continue;
+          var ex = P[v * 3] - P[u * 3], ey = P[v * 3 + 1] - P[u * 3 + 1], ez = P[v * 3 + 2] - P[u * 3 + 2];
+          var px = ey * nrm[2] - ez * nrm[1], py = ez * nrm[0] - ex * nrm[2], pz = ex * nrm[1] - ey * nrm[0], pl = Math.hypot(px, py, pz); if (pl < 1e-12) continue;
+          px /= pl; py /= pl; pz /= pl; d = -(px * P[u * 3] + py * P[u * 3 + 1] + pz * P[u * 3 + 2]);
+          addPlane(Q, u * 10, px, py, pz, d, 1000); addPlane(Q, v * 10, px, py, pz, d, 1000);
+        }
+      }
+    }
+    var qerr = function (q, o, x, y, z) {
+      return q[o] * x * x + 2 * q[o + 1] * x * y + 2 * q[o + 2] * x * z + 2 * q[o + 3] * x + q[o + 4] * y * y + 2 * q[o + 5] * y * z + 2 * q[o + 6] * y + q[o + 7] * z * z + 2 * q[o + 8] * z + q[o + 9];
+    };
+    var qs = new Float64Array(10);
+    var cost = function (u, v, out) {
+      for (var k = 0; k < 10; k++) qs[k] = Q[u * 10 + k] + Q[v * 10 + k];
+      var best = Infinity, bx, by, bz;
+      var cand = [[P[u * 3], P[u * 3 + 1], P[u * 3 + 2]], [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]], [(P[u * 3] + P[v * 3]) / 2, (P[u * 3 + 1] + P[v * 3 + 1]) / 2, (P[u * 3 + 2] + P[v * 3 + 2]) / 2]];
+      for (k = 0; k < 3; k++) { var c = cand[k], er = qerr(qs, 0, c[0], c[1], c[2]); if (er < best - 1e-12) { best = er; bx = c[0]; by = c[1]; bz = c[2]; } }
+      out[0] = bx; out[1] = by; out[2] = bz; return Math.max(0, best);
+    };
+    // heap of [cost, u, v, stamp]
+    var heap = [], stamp = new Int32Array(nV);
+    var push = function (it) { heap.push(it); var i = heap.length - 1; while (i > 0) { var p = (i - 1) >> 1; if (heap[p][0] <= it[0]) break; heap[i] = heap[p]; i = p; } heap[i] = it; };
+    var pop = function () { var top = heap[0], last = heap.pop(); if (heap.length) { var i = 0, n = heap.length; while (true) { var l = 2 * i + 1, r = l + 1, s = i; if (l < n && heap[l][0] < (s === i ? last[0] : heap[s][0])) s = l; if (r < n && heap[r][0] < (s === i ? last[0] : heap[s][0])) s = r; if (s === i) break; heap[i] = heap[s]; i = s; } heap[i] = last; } return top; };
+    var pos = [0, 0, 0], limit = maxErr * maxErr;
+    var seen = new Set();
+    for (i = 0; i < nF; i++) for (e = 0; e < 3; e++) {
+      var u0 = F[i * 3 + e], v0 = F[i * 3 + (e + 1) % 3], kk = u0 < v0 ? u0 * nV + v0 : v0 * nV + u0;
+      if (seen.has(kk)) continue; seen.add(kk);
+      var cst = cost(u0, v0, pos); if (cst <= limit) push([cst, u0, v0, 0, 0]);
+    }
+    seen = null;
+    var faceHas = function (f, x) { return F[f * 3] === x || F[f * 3 + 1] === x || F[f * 3 + 2] === x; };
+    var n1 = [0, 0, 0], n2 = [0, 0, 0];
+    var tryCollapse = function (u, v, x, y, z) {
+      // faces around both ends; the ones holding both go away
+      var fu = vf[u], fv = vf[v], shared = [], k;
+      for (k = 0; k < fu.length; k++) if (alive[fu[k]] && faceHas(fu[k], v)) shared.push(fu[k]);
+      if (shared.length !== 2) return false;
+      // link condition: the ends may share only the two opposite corners
+      var nu = new Set(), common = 0;
+      for (k = 0; k < fu.length; k++) { var f = fu[k]; if (!alive[f]) continue; for (var t = 0; t < 3; t++) nu.add(F[f * 3 + t]); }
+      var nv = new Set();
+      for (k = 0; k < fv.length; k++) { f = fv[k]; if (!alive[f]) continue; for (t = 0; t < 3; t++) { var w = F[f * 3 + t]; if (w !== u && w !== v && !nv.has(w)) { nv.add(w); if (nu.has(w)) common++; } } }
+      if (common !== 2) return false;
+      // no flipped, squashed or recolored-by-merge triangles
+      var lists = [fu, fv];
+      for (var L = 0; L < 2; L++) for (k = 0; k < lists[L].length; k++) {
+        f = lists[L][k]; if (!alive[f] || shared.indexOf(f) >= 0) continue;
+        var l0 = fnorm(f, n1); if (l0 < 1e-12) continue;
+        var save = [];
+        for (t = 0; t < 3; t++) { var vi = F[f * 3 + t]; if (vi === u || vi === v) { save.push([vi, P[vi * 3], P[vi * 3 + 1], P[vi * 3 + 2]]); } }
+        save.forEach(function (sv) { P[sv[0] * 3] = x; P[sv[0] * 3 + 1] = y; P[sv[0] * 3 + 2] = z; });
+        var l1 = fnorm(f, n2);
+        save.forEach(function (sv) { P[sv[0] * 3] = sv[1]; P[sv[0] * 3 + 1] = sv[2]; P[sv[0] * 3 + 2] = sv[3]; });
+        if (l1 < 1e-9 || (n1[0] * n2[0] + n1[1] * n2[1] + n1[2] * n2[2]) / (l0 * l1) < 0.3) return false;
+        // keep triangles from getting very thin
+        if (l1 < l0 * 1e-3) return false;
+      }
+      // do it: v moves to (x,y,z), u's faces now use v
+      P[v * 3] = x; P[v * 3 + 1] = y; P[v * 3 + 2] = z;
+      shared.forEach(function (f) { alive[f] = 0; live--; });
+      for (k = 0; k < fu.length; k++) { f = fu[k]; if (!alive[f]) continue; for (t = 0; t < 3; t++) if (F[f * 3 + t] === u) F[f * 3 + t] = v; fv.push(f); }
+      vf[u] = [];
+      vf[v] = fv.filter(function (f2) { return alive[f2]; });
+      for (k = 0; k < 10; k++) Q[v * 10 + k] += Q[u * 10 + k];
+      stamp[u] = -1; stamp[v]++;
+      // new costs around v
+      var nb = new Set();
+      vf[v].forEach(function (f2) { for (var t2 = 0; t2 < 3; t2++) { var w2 = F[f2 * 3 + t2]; if (w2 !== v) nb.add(w2); } });
+      nb.forEach(function (w2) { var c2 = cost(v, w2, pos); if (c2 <= limit) push([c2, v, w2, stamp[v], stamp[w2]]); });
+      return true;
+    };
+    var steps = 0;
+    while (heap.length && live > minFaces) {
+      var it = pop(), uu = it[1], vv = it[2];
+      if (stamp[uu] < 0 || stamp[vv] < 0) continue;
+      if (it[3] !== stamp[uu] && it[4] !== stamp[vv] && (it[3] !== 0 || it[4] !== 0)) { /* stale: recompute below */ }
+      var c3 = cost(uu, vv, pos); if (c3 > limit) continue;
+      if (c3 > it[0] + 1e-12) { push([c3, uu, vv, stamp[uu], stamp[vv]]); continue; }
+      tryCollapse(uu, vv, pos[0], pos[1], pos[2]);
+      if ((++steps & 4095) === 0 && Date.now() - t0 > budget) break;
+    }
+    // rebuild
+    var out = new Mesh(), remap = new Int32Array(nV).fill(-1), fcOut = hasFc ? [] : null;
+    for (i = 0; i < nF; i++) {
+      if (!alive[i]) continue;
+      for (e = 0; e < 3; e++) { var vi2 = F[i * 3 + e]; if (remap[vi2] < 0) { remap[vi2] = out.v.length / 3; out.v.push(P[vi2 * 3], P[vi2 * 3 + 1], P[vi2 * 3 + 2]); } out.f.push(remap[vi2]); }
+      if (hasFc) fcOut.push(FC[i]);
+    }
+    if (hasFc) out.fc = fcOut;
+    out.simplified = { before: m.f.length / 3, after: out.f.length / 3, ms: Date.now() - t0 };
+    return out;
+  }
   var crcTable = (function () { var t = new Uint32Array(256); for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
   function crc32(u8) { var c = 0xFFFFFFFF; for (var i = 0; i < u8.length; i++) c = crcTable[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
   function utf8(s) { return typeof s === 'string' ? new TextEncoder().encode(s) : s; }
@@ -2748,7 +2887,7 @@ var G = (function () {
     earcut: earcut, solidOutline: solidOutline, knitTexture: knitTexture, knitHeight: knitHeight, polyArea: polyArea, ensureCCW: ensureCCW, cleanPoly: cleanPoly, pointInPoly: pointInPoly, bbox: bbox,
     smoothOutline: smoothOutline, simplifyClosed: simplifyClosed, rdp: rdp, selfIntersects: selfIntersects, polysIntersect: polysIntersect,
     rectPts: rectPts, circlePts: circlePts, roundRectPts: roundRectPts, transformPts: transformPts,
-    Mesh: Mesh, threeMFPlates: threeMFPlates, extrude: extrude, box: box, xCylinder: xCylinder, checkClosed: checkClosed, signedVolume: signedVolume,
+    Mesh: Mesh, threeMFPlates: threeMFPlates, simplifyMesh: simplifyMesh, extrude: extrude, box: box, xCylinder: xCylinder, checkClosed: checkClosed, signedVolume: signedVolume,
     plainPart: plainPart, inlayParts: inlayParts, hingeBox: hingeBox, hingeBoxParams: hingeBoxParams, lidRotate: lidRotate,
     traceMask: traceMask, strokeRegions: strokeRegions, patternRegions: patternRegions, PATTERNS: PATTERNS, unionRegions: unionRegions, layeredPart: layeredPart, meshAndPrism: meshAndPrism, clipMeshAxis: clipMeshAxis, cutRegion: cutRegion, connFrame: connFrame, placeMesh: placeMesh, hingeParts: hingeParts, dovetailShapes: dovetailShapes, rayMesh: rayMesh, surfaceFrame: surfaceFrame, surfaceInlay: surfaceInlay, surfaceInlayWrap: surfaceInlayWrap, localCut: localCut, closeTJunctions: closeTJunctions, boxCut: boxCut, projectedInlay: projectedInlay, imprintInlay: imprintInlay, closedByIndex: closedByIndex, aroundInfo: aroundInfo, surfaceInlayAround: surfaceInlayAround, decodePaint: decodePaint, encodePaint: encodePaint, subdivideX: subdivideX, toFrame: toFrame, fromFrame: fromFrame, parseSTL: parseSTL, parse3MF: parse3MF, readZip: readZip, inflateRaw: inflateRaw, silhouette: silhouette, sliceMesh: sliceMesh, clipMesh: clipMesh, clipToPlate: clipToPlate, cutMesh: cutMesh, meshFlipWinding: meshFlipWinding, insetRegion: insetRegion, insetLevels: insetLevels, outsetRegion: outsetRegion, threadedJar: threadedJar, lathe: lathe, loft: loft, resampleRing: resampleRing, alignRing: alignRing, cupSolid: cupSolid, edgeSlabs: edgeSlabs, isConvex: isConvex, stlBinary: stlBinary, threeMF: threeMF, zip: zip, crc32: crc32
   };
@@ -3082,7 +3221,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.26';
+  var VERSION = '1.27';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -5862,18 +6001,33 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     var a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click();
     setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 2000);
   }
+  var lightNote = '';
+  function lightParts(parts) { // fewer triangles in saved files: flat areas merge, curves stay within 0.05 mm
+    lightNote = '';
+    if (S.saveLight === false) return parts;
+    var before = 0, after = 0;
+    var out = parts.map(function (p) {
+      var n = p.mesh.f.length / 3; before += n;
+      if (n < 1500) { after += n; return p; }
+      var m = G.simplifyMesh(p.mesh, { maxErr: 0.05 }); after += m.f.length / 3;
+      var q = {}; Object.keys(p).forEach(function (k) { q[k] = p[k]; }); q.mesh = m; return q;
+    });
+    if (after < before * 0.95) lightNote = ' ' + before.toLocaleString() + ' \u2192 ' + after.toLocaleString() + ' triangles.';
+    return out;
+  }
   function deliver(base, parts, which) {
+    parts = lightParts(parts);
     var mf = G.threeMF(base, parts), stl = G.stlBinary(parts.map(function (p) { return p.mesh; }));
     if (DL) {
       var z = G.zip([{ name: base + '.3mf', data: mf }, { name: base + '.stl', data: stl }]);
       DL.save({ filename: base + '.zip', data: new Blob([z]) }).then(function () {
-        toast('Saved ' + base + '.zip. On your PC, unzip it and open the .3mf in Bambu Studio.', 6000);
+        toast('Saved ' + base + '.zip. On your PC, unzip it and open the .3mf in Bambu Studio.' + lightNote, 6000);
       }).catch(function (e) { if (e && e.code !== 'declined') toast('Could not save: ' + (e.message || e.code)); });
       return;
     }
     if (inArtifact) { toast('Saving is still starting up. Try again in a moment.'); return; }
     if (which === 'stl') blobDownload(base + '.stl', stl); else blobDownload(base + '.3mf', mf);
-    toast('Saved ' + base + (which === 'stl' ? '.stl' : '.3mf'));
+    toast('Saved ' + base + (which === 'stl' ? '.stl' : '.3mf') + '.' + lightNote, lightNote ? 5000 : undefined);
   }
   function allPlatesParts() { // every plate with its objects, each object split by filament
     var keep = S.plate, out = [];
@@ -5893,16 +6047,21 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     return out;
   }
   function deliverPlates(base, plates) {
+    var all = [], note;
+    plates.forEach(function (pl) { pl.objects.forEach(function (o) { all = all.concat(o.parts); }); });
+    var lighter = lightParts(all), ix = 0; note = lightNote;
+    plates.forEach(function (pl) { pl.objects.forEach(function (o) { o.parts = o.parts.map(function () { return lighter[ix++]; }); }); });
+    lightNote = note;
     var mf = G.threeMFPlates(base, plates, 256, S.filaments);
     if (DL) {
       DL.save({ filename: base + '.zip', data: new Blob([G.zip([{ name: base + '.3mf', data: mf }])]) }).then(function () {
-        toast('Saved ' + base + '.zip with ' + plates.length + ' plates. Unzip it and open the .3mf in Bambu Studio.', 6000);
+        toast('Saved ' + base + '.zip with ' + plates.length + ' plates. Unzip it and open the .3mf in Bambu Studio.' + lightNote, 6000);
       }).catch(function (e) { if (e && e.code !== 'declined') toast('Could not save: ' + (e.message || e.code)); });
       return;
     }
     if (inArtifact) { toast('Saving is still starting up. Try again in a moment.'); return; }
     blobDownload(base + '.3mf', mf);
-    toast('Saved ' + base + '.3mf with ' + plates.length + ' plates.', 5000);
+    toast('Saved ' + base + '.3mf with ' + plates.length + ' plates.' + lightNote, 5000);
   }
   function emptyMesh(m) { return !m || !m.f.length; }
   function safeFile(n) { return (n || '').replace(/[^\w\- ()]+/g, '').trim().replace(/\s+/g, ' ') || 'printsketch-part'; }
@@ -5940,10 +6099,12 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     m.innerHTML = '<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="svt"><h2 id="svt">Name this file</h2>' +
       '<div class="field"><label class="lbl" for="svn">File name</label><input type="text" id="svn" class="txt" maxlength="60" value="' + esc(def) + '" placeholder="e.g. Mando box" autocomplete="off"></div>' +
       '<p class="note">This is the name you’ll see in your Downloads and in Bambu Studio’s object list.</p>' +
+      '<label class="toggle"><span>Lighter file: fewer triangles (the shape changes by less than 0.05 mm)</span><input type="checkbox" id="svLight"' + (S.saveLight === false ? '' : ' checked') + '></label>' +
       (S.tab === 'draw' && which !== 'stl' && S.plates.length > 1 && !S.sel && !multiOn() ? '<div class="field"><span class="lbl">What to save</span><div class="seg" role="group" style="grid-template-columns:repeat(2,minmax(0,1fr))"><button class="on" data-svp="one" aria-pressed="true">This plate</button><button data-svp="all" aria-pressed="false">All ' + S.plates.length + ' plates</button></div><p class="note" id="svpNote">Only what\u2019s on this plate.</p></div>' : '') +
       '<div class="btns"><button class="ghost" id="svNo">Cancel</button><button class="primary" id="svYes">Save ' + (which === 'stl' ? '.stl' : '') + '</button></div></div>';
     m.classList.add('show');
     var inp = $('#svn'); setTimeout(function () { try { inp.focus(); inp.select(); } catch (e) { } }, 50);
+    $('#svLight').onchange = function () { S.saveLight = this.checked; writeStore(); };
     m.querySelectorAll('[data-svp]').forEach(function (b) { b.onclick = function () {
       allPl = b.getAttribute('data-svp') === 'all';
       m.querySelectorAll('[data-svp]').forEach(function (x) { var on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); });
@@ -6150,6 +6311,13 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       h += '<div class="box"><h3>Flared edges</h3><p class="note">Widen the hole where it meets the surface, like a countersink.</p>' + seg('shp.flareT', 'Top', FO) + (shp(s, 'flareT') !== 'none' ? stepper('shp.flareTs', 'Top: wider by (each side)', 'mm', 0.5, 0.2, 20, 1) : '') +
         seg('shp.flareB', 'Bottom', FO) + (shp(s, 'flareB') !== 'none' ? stepper('shp.flareBs', 'Bottom: wider by (each side)', 'mm', 0.5, 0.2, 20, 1) : '') +
         '<p class="note">Countersunk is a 90° cone, the same as most flat-head screws: it goes as deep as it is wide. It starts at the surface of the part, wherever that is.</p></div>';
+    }
+    if (isMesh && !isHole) {
+      if (!S.simp) S.simp = { lvl: '0.05' };
+      var tc = (s.mesh && s.mesh.f) ? s.mesh.f.length / 3 : 0;
+      h += '<div class="box"><h3>Simplify</h3><p class="note">' + tc.toLocaleString() + ' triangles. Fewer triangles make Bambu Studio faster and stop it crashing on big files. Flat areas merge with no change; curves smooth a little.</p>' +
+        seg('simp.lvl', 'How much', [['0.05', 'Fine'], ['0.15', 'Medium'], ['0.4', 'Strong']]) +
+        '<button class="ghost" data-act="simplify-mesh" style="width:100%;margin-top:8px">Simplify this object</button></div>';
     }
     if (!isHole) h += '<div class="box"><h3>Knit texture (whole object)</h3><p class="note">Covers the whole object in stitches, like a knitted toy. The bottom stays smooth so it sits flat.</p>' +
       seg('knitTex.type', 'Stitch', [['knit', 'Knit'], ['ribbing', 'Ribbing']]) + stepper('knitTex.cell', 'Stitch size', 'mm', 0.5, 2, 15, 1) + stepper('knitTex.depth', 'Depth', 'mm', 0.1, 0.2, 2, 1) +
@@ -6533,6 +6701,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       case 'role-solid': case 'role-hole': if (s) { snapshot(); s.role = a === 'role-hole' ? 'hole' : 'solid'; if (s.role === 'hole') s.through = s.kind !== 'mesh'; changed(true); } break;
       case 'hollow': if (s) hollow(s); break;
       case 'hollow-mesh': if (s && s.kind === 'mesh') hollowMesh(s); break;
+      case 'simplify-mesh': if (s && s.kind === 'mesh') simplifyObject(s); break;
       case 'make-lid': if (s) makeLid(s); break;
       case 'add-screw': if (s) addScrew(s); break;
       case 'edit-colors': colorEditor(); break;
@@ -6635,6 +6804,26 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     toast('Hollowed out. The inside is a separate hole shape you can select and adjust.', 5000);
   }
   /* hollow a solid model (combined, imported, spun…): each slice is shrunk by the wall, above a floor, open at the top */
+  function simplifyObject(s) {
+    var m = meshOf(s); if (!m || !m.f.length) return;
+    var err = +(S.simp && S.simp.lvl) || 0.05, before = m.f.length / 3;
+    // combined objects keep their colors on runs of triangles: turn those into per-triangle colors first
+    var src = m;
+    if (Array.isArray(s.pieces) && s.pieces.length > 1) {
+      src = m.clone(); src.fc = new Array(before).fill(0);
+      s.pieces.forEach(function (pc) { for (var t = pc.start; t < pc.start + pc.n && t < before; t++) src.fc[t] = pc.fil || 0; });
+    }
+    busy(true);
+    setTimeout(function () {
+      var out = G.simplifyMesh(src, { maxErr: err }), after = out.f.length / 3;
+      busy(false);
+      if (after >= before * 0.97) return toast('This object is already about as simple as it gets at that setting. Try Medium or Strong.', 4000);
+      snapshot();
+      if (Array.isArray(s.pieces)) { if (s.pieces.length > 1) delete s.pieces; else s.pieces = [{ fil: s.pieces[0].fil, start: 0, n: after }]; }
+      s.mesh = out; delete s.texBase; touch(s); changed(true);
+      toast('Simplified: ' + before.toLocaleString() + ' \u2192 ' + after.toLocaleString() + ' triangles.', 4000);
+    }, 30);
+  }
   function hollowMesh(s) {
     var m = meshOf(s), b = m.bounds(), wall = S.wall, fl = S.floorT, step = 0.5;
     if (b[5] - b[2] <= fl + 0.6) return toast('The floor is as thick as the object is tall. Make the floor thinner.');
