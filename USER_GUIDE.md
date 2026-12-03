@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.24.1.** Tap **?** in the app to see which version you have.
+**Version 1.25.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -424,6 +424,8 @@ Restoring mostly adds: projects go into **My projects** (one with the same name 
 | One part | **Save this part** | That part, with its holes, inlays and connections |
 | Several objects or a group | **Save these** | Just those |
 | The Inlay tab | **Save for Bambu Studio** | The base and the inlay as two parts |
+
+**All plates in one file.** With more than one plate and nothing selected, the save box has **What to save**: **This plate** or **All plates**. **All plates** makes one `.3mf` where each plate becomes its own Bambu Studio plate, in order and with its name, and each object keeps its filament colors. It is laid out for a 256 mm bed (P1S, P2S, X1). The STL button always saves just this plate.
 
 - In the installed app, you get a `.3mf` file directly; the small **STL** button beside it saves an `.stl` instead.
 - In the claude.ai preview, you get a `.zip` holding both. Unzip it on the PC and use the `.3mf`.
