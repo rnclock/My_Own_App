@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.25.2.** Tap **?** in the app to see which version you have.
+**Version 1.26.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -52,6 +52,7 @@ The screen has four areas: the top bar, the toolbar on the left, the view in the
 - **Trash can** (top bar, left of **Project**): deletes whatever is selected, including a whole selection or group. Greyed out when nothing is selected. Undo brings it back.
 - **Turning all the way round:** in 3D, keep dragging up or down and the view goes underneath and keeps going.
 - **Top, Front, Side, Bottom:** quick camera buttons under the 2D/3D switch. **Bottom** is the fastest way to check the underside.
+- **The plate in 3D:** a wireframe of a 256 mm build plate like the P2S's, with a 10 mm grid (every 50 mm line is brighter), the plate edge, the handle tab at the back, the label strip at the front and red X / green Y arrows at the front-left corner. It stays centred under your work, so use it to check size: if it fits inside the square, it fits the printer.
 
 ## Drawing shapes
 

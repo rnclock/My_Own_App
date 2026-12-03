@@ -2782,11 +2782,41 @@ function Viewer(canvas) {
 Viewer.prototype._buf = function (data) { var gl = this.gl, b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };
 Viewer.prototype.setBed = function (size) {
   if (!this.gl) return;
-  var h = size / 2, pts = [];
-  for (var x = -h; x <= h + 0.01; x += 16) { pts.push(x, -h, 0, x, h, 0); }
-  for (var y = -h; y <= h + 0.01; y += 16) { pts.push(-h, y, 0, h, y, 0); }
-  var nrm = []; for (var i = 0; i < pts.length; i += 3) nrm.push(0, 0, 1);
-  this.lines = { p: this._buf(new Float32Array(pts)), n: this._buf(new Float32Array(nrm)), count: pts.length / 3 };
+  // a wireframe of a 256 mm build plate: grid inside the printable square, the plate edge with rounded corners,
+  // the handle tab at the back, the label strip at the front and the X/Y axes at the front-left corner
+  var h = size / 2, self = this, z = 0, sets = {};
+  var add = function (k, a, b) { (sets[k] = sets[k] || []).push(a[0], a[1], z, b[0], b[1], z); };
+  var poly = function (k, pts, closed) { for (var i = 0; i < pts.length - (closed ? 0 : 1); i++) add(k, pts[i], pts[(i + 1) % pts.length]); };
+  var rrect = function (x0, y0, x1, y1, r, n) {
+    var o = [], c = [[x1 - r, y0 + r, -Math.PI / 2], [x1 - r, y1 - r, 0], [x0 + r, y1 - r, Math.PI / 2], [x0 + r, y0 + r, Math.PI]];
+    c.forEach(function (q) { for (var i = 0; i <= n; i++) { var t = q[2] + (Math.PI / 2) * i / n; o.push([q[0] + r * Math.cos(t), q[1] + r * Math.sin(t)]); } });
+    return o;
+  };
+  for (var g = -h + 10; g < h; g += 10) {
+    var k = Math.abs(Math.round(g)) % 50 === 0 ? 'major' : 'minor';
+    add(k, [g, -h], [g, h]); add(k, [-h, g], [h, g]);
+  }
+  poly('edge', rrect(-h, -h, h, h, 3, 4), true);                       // printable area
+  var e = 6, plate = rrect(-h - e, -h - e, h + e, h + e, 12, 6);       // the plate itself
+  // handle tab at the back, centred
+  var tw = 34, tabY = h + e, tab = [[-tw - 8, tabY], [-tw, tabY + 7], [tw, tabY + 7], [tw + 8, tabY]];
+  var cut = []; plate.forEach(function (p, i) { cut.push(p); });
+  poly('edge', plate, true);
+  poly('edge', tab, false);
+  add('minor', [-tw + 6, tabY + 3.5], [tw - 6, tabY + 3.5]);
+  // label strip along the front edge
+  var ly = -h - e, ls = [[-h + 40, ly], [-h + 46, ly - 8], [h - 46, ly - 8], [h - 40, ly]];
+  poly('edge', ls, false);
+  for (var t = -h + 60; t < h - 50; t += 34) add('minor', [t, ly - 1.5], [t, ly - 6.5]);
+  // axes at the front-left corner
+  add('x', [-h, -h], [-h + 30, -h]); add('x', [-h + 30, -h], [-h + 26, -h + 2]); add('x', [-h + 30, -h], [-h + 26, -h - 2]);
+  add('y', [-h, -h], [-h, -h + 30]); add('y', [-h, -h + 30], [-h + 2, -h + 26]); add('y', [-h, -h + 30], [-h - 2, -h + 26]);
+  var cols = { minor: [0.20, 0.23, 0.28], major: [0.28, 0.32, 0.39], edge: [0.52, 0.57, 0.65], x: [0.86, 0.30, 0.30], y: [0.35, 0.78, 0.42] };
+  this.bedLines = Object.keys(sets).map(function (k) {
+    var pts = sets[k], nrm = []; for (var i = 0; i < pts.length; i += 3) nrm.push(0, 0, 1);
+    return { p: self._buf(new Float32Array(pts)), n: self._buf(new Float32Array(nrm)), count: pts.length / 3, col: cols[k] };
+  });
+  this.lines = this.bedLines[0];
   this.bedSize = size;
 };
 function hexToRgb(h) { h = h.replace('#', ''); return [parseInt(h.substr(0, 2), 16) / 255, parseInt(h.substr(2, 2), 16) / 255, parseInt(h.substr(4, 2), 16) / 255]; }
@@ -2960,9 +2990,9 @@ Viewer.prototype.draw = function () {
     gl.bindBuffer(gl.ARRAY_BUFFER, pb); gl.enableVertexAttribArray(L.p); gl.vertexAttribPointer(L.p, 3, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, nb); gl.enableVertexAttribArray(L.n); gl.vertexAttribPointer(L.n, 3, gl.FLOAT, false, 0, 0);
   }
-  if (this.lines) {
-    bind(this.lines.p, this.lines.n); gl.uniform3f(L.col, 0.24, 0.27, 0.32); gl.uniform1f(L.lit, 0.0);
-    gl.drawArrays(gl.LINES, 0, this.lines.count);
+  if (this.bedLines) {
+    gl.uniform1f(L.lit, 0.0);
+    this.bedLines.forEach(function (ln) { bind(ln.p, ln.n); gl.uniform3f(L.col, ln.col[0], ln.col[1], ln.col[2]); gl.drawArrays(gl.LINES, 0, ln.count); });
   }
   gl.uniform1f(L.lit, 1.0);
   this.items.forEach(function (it) { if (it.alpha < 1 || it.overlay) return; bind(it.pb, it.nb); gl.uniform3f(L.col, it.col[0], it.col[1], it.col[2]); gl.drawArrays(gl.TRIANGLES, 0, it.count); });
@@ -3052,7 +3082,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.25.2';
+  var VERSION = '1.26';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
