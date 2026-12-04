@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.27.1.** Tap **?** in the app to see which version you have.
+**Version 1.28.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -65,7 +65,7 @@ Pick a tool on the left and draw on the grid. Every outline closes itself, and e
 | **Rect** | Drag from one corner to the opposite corner. |
 | **Circle** | Drag from the center outward. |
 | **Text** | Type text, pick a font (see **Fonts** below), bold or italic, letter height and thickness. The letters come out as a group. |
-| **Photo** | Pick a photo of a sketch or logo. Use **Darkness cut-off** and **Traced width** to tune the outline. |
+| **Photo** | Pick a photo of a sketch or logo. Use **Darkness cut-off** and **Traced width** to tune the outline. Pick an **.svg** file and it comes in as exact shapes instead (see **SVG drawings** below). |
 
 - New shapes use the **Height for new shapes** shown when nothing is selected.
 - Shapes that **overlap** join into one part when you save. A blue outline shows what's joined.
@@ -427,6 +427,8 @@ Restoring mostly adds: projects go into **My projects** (one with the same name 
 | Several objects or a group | **Save these** | Just those |
 | The Inlay tab | **Save for Bambu Studio** | The base and the inlay as two parts |
 
+In Bambu Studio each separate part comes in as **its own object** you can move on its own. A part's inlays and other colors are **parts of that object**, so they stay lined up. Move the object by clicking it on the plate; selecting just an inlay's row in the object list moves only the inlay and leaves its pocket showing.
+
 **All plates in one file.** With more than one plate and nothing selected, the save box has **What to save**: **This plate** or **All plates**. **All plates** makes one `.3mf` that opens in Bambu Studio as a project: each plate becomes its own plate, in order and with its name, and each object keeps its filament colors. It is set up for a P2S with a 0.4 nozzle, 0.20mm Standard and Bambu PLA Basic, with your filament colors; pick another printer or filament in Bambu Studio if you need to. The STL button always saves just this plate.
 
 - In the installed app, you get a `.3mf` file directly; the small **STL** button beside it saves an `.stl` instead.
@@ -446,11 +448,18 @@ Restoring mostly adds: projects go into **My projects** (one with the same name 
 
 Prefer the `.3mf` over `.stl`: the STL loses colors and part names.
 
+**SVG drawings**
+
+- Tap **Photo** (or **Import** in 3D) and pick an `.svg` file. Choose the **Size of the longest side**, then **Bring in as shapes**. It arrives as one group named after the file.
+- Filled shapes come in as solids (with their holes), outline-only drawings come in as lines at their drawn thickness, and **white-filled areas become holes** that cut through.
+- Use it as a 3D object, or as an inlay: in **Inlay on a surface** or the **Inlay** tab, choose **My drawing** and pick the SVG's group. A **combined** object can be picked too.
+- Everything comes in one color. Gradients, masks, embedded pictures and text that isn't converted to outlines don't come through; use **Trace it like a picture**, or in Inkscape use **Object to Path** and **Stroke to Path** first.
+
 **My parts (your own library)**
 
 - Select a part (or a group, or several) and tap **Save to My parts**. Its holes, inlays and connections come along.
 - To use it again, tap **My parts** (in the panel when nothing is selected, or under **Project**) and tap **Add**.
-- My parts is kept on each device separately. To move parts to another device, put them in a project and save that.
+- My parts is kept on each device separately, in the app's own storage, which has room for large parts like detailed SVG logos. To move parts to another device, put them in a project and save that, or use **Back up everything**.
 
 **Check before printing**
 

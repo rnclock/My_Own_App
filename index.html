@@ -149,7 +149,7 @@ textarea.txt{width:100%;resize:vertical;min-height:84px;font:inherit;line-height
       <button data-tool="circle" aria-label="Circle"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle></svg>Circle</button>
       <button data-tool="select" aria-label="Select and move"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M5 3l14 8-6 2-3 6z"></path></svg>Select</button>
       <button data-tool="text" aria-label="Add 3D text"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 6V4h14v2M12 4v16M9 20h6"></path></svg>Text</button>
-      <button data-tool="photo" aria-label="Trace a photo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="9" cy="11" r="2"></circle><path d="M21 16l-5-5-8 8"></path></svg>Photo</button>
+      <button data-tool="photo" aria-label="Trace a photo or bring in an SVG" title="Trace a photo, or bring in an SVG"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="9" cy="11" r="2"></circle><path d="M21 16l-5-5-8 8"></path></svg>Photo</button>
       <button data-tool="import" aria-label="Import STL or 3MF"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"></path><path d="M12 8v7M9 12l3 3 3-3"></path></svg>Import</button>
       <button data-tool="multi" aria-label="Multi-select: tap objects to add them"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="11" height="11" rx="1"></rect><rect x="10" y="10" width="11" height="11" rx="1"></rect></svg>Multi</button>
       <button data-tool="measure" aria-label="Measure a distance"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17L17 3l4 4L7 21z"></path><path d="M7 13l2 2M10 10l2 2M13 7l2 2"></path></svg>Measure</button>
@@ -2679,9 +2679,9 @@ var G = (function () {
         var cx = (ob[0] + ob[3]) / 2, cy = (ob[1] + ob[4]) / 2, cz = (ob[2] + ob[5]) / 2;
         var path = '/3D/Objects/object_' + (fileNo++) + '.model', meshObjs = [], comps = [], parts = [];
         o.parts.forEach(function (p) {
-          var id = nextId++, m = new Mesh(); m.v = p.mesh.v.slice(); m.f = p.mesh.f; m.transform(function (x, y, z) { return [x - cx, y - cy, z - cz]; });
+          var id = nextId++, m = new Mesh(); m.v = p.mesh.v.slice(); m.f = p.mesh.f; if (p.mesh.fc) m.fc = p.mesh.fc; m.transform(function (x, y, z) { return [x - cx, y - cy, z - cz]; });
           maxFil = Math.max(maxFil, p.fil || 1);
-          meshObjs.push('  <object id="' + id + '" p:UUID="' + uid() + '" type="model">\n' + meshXml(m) + '\n  </object>');
+          meshObjs.push('  <object id="' + id + '" p:UUID="' + uid() + '" type="model">\n' + meshXml(m, p.fil) + '\n  </object>');
           comps.push('    <component p:path="' + path + '" objectid="' + id + '" p:UUID="' + uid() + '" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>');
           parts.push('    <part id="' + id + '" subtype="normal_part">\n      <metadata key="name" value="' + esc(p.name) + '"/>\n      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n      <metadata key="extruder" value="' + (p.fil || 1) + '"/>\n    </part>');
         });
@@ -3222,7 +3222,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.27.1';
+  var VERSION = '1.28';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -3857,6 +3857,176 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     changed(true);
     if (!regs.length) toast('Nothing found to trace. Try moving the darkness slider.');
   }
+  /* ---------- SVG import: exact outlines, not a traced picture ---------- */
+  function svgPathRings(d, tol) {
+    // parse an SVG path's d into flattened subpaths: [{pts, closed}]
+    var toks = (d || '').match(/[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?/g) || [];
+    var out = [], cur = null, x = 0, y = 0, sx = 0, sy = 0, cmd = '', i = 0, lcx = 0, lcy = 0, lqx = 0, lqy = 0, prev = '';
+    var num = function () { return parseFloat(toks[i++]); };
+    var isNum = function () { return i < toks.length && !/[a-zA-Z]/.test(toks[i]); };
+    var steps = function (len) { return Math.max(2, Math.min(64, Math.ceil(len / tol))); };
+    var line = function (nx, ny) { cur.pts.push([nx, ny]); x = nx; y = ny; };
+    var cubic = function (x1, y1, x2, y2, x3, y3) {
+      var n = steps(Math.hypot(x1 - x, y1 - y) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(x3 - x2, y3 - y2)), x0 = x, y0 = y;
+      for (var k = 1; k <= n; k++) { var t = k / n, mt = 1 - t; cur.pts.push([mt * mt * mt * x0 + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x3, mt * mt * mt * y0 + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y3]); }
+      x = x3; y = y3; lcx = x2; lcy = y2;
+    };
+    var quad = function (x1, y1, x2, y2) {
+      var n = steps(Math.hypot(x1 - x, y1 - y) + Math.hypot(x2 - x1, y2 - y1)), x0 = x, y0 = y;
+      for (var k = 1; k <= n; k++) { var t = k / n, mt = 1 - t; cur.pts.push([mt * mt * x0 + 2 * mt * t * x1 + t * t * x2, mt * mt * y0 + 2 * mt * t * y1 + t * t * y2]); }
+      x = x2; y = y2; lqx = x1; lqy = y1;
+    };
+    var arc = function (rx, ry, phi, fa, fs, x2, y2) {
+      rx = Math.abs(rx); ry = Math.abs(ry);
+      if (!rx || !ry) return line(x2, y2);
+      var c = Math.cos(phi * Math.PI / 180), s = Math.sin(phi * Math.PI / 180), dx = (x - x2) / 2, dy = (y - y2) / 2;
+      var x1p = c * dx + s * dy, y1p = -s * dx + c * dy, lam = x1p * x1p / (rx * rx) + y1p * y1p / (ry * ry);
+      if (lam > 1) { rx *= Math.sqrt(lam); ry *= Math.sqrt(lam); }
+      var num2 = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p, den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+      var co = (fa === fs ? -1 : 1) * Math.sqrt(Math.max(0, num2 / den)), cxp = co * rx * y1p / ry, cyp = -co * ry * x1p / rx;
+      var cx = c * cxp - s * cyp + (x + x2) / 2, cy = s * cxp + c * cyp + (y + y2) / 2;
+      var ang = function (ux, uy, vx, vy) { var a = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy); return a; };
+      var t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry), dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+      if (!fs && dt > 0) dt -= 2 * Math.PI; else if (fs && dt < 0) dt += 2 * Math.PI;
+      var n = steps(Math.abs(dt) * Math.max(rx, ry));
+      for (var k = 1; k <= n; k++) { var t = t1 + dt * k / n; cur.pts.push([cx + rx * Math.cos(t) * c - ry * Math.sin(t) * s, cy + rx * Math.cos(t) * s + ry * Math.sin(t) * c]); }
+      x = x2; y = y2;
+    };
+    while (i < toks.length) {
+      if (/[a-zA-Z]/.test(toks[i])) cmd = toks[i++]; else if (!cmd) { i++; continue; }
+      var rel = cmd === cmd.toLowerCase(), C = cmd.toUpperCase(), ox = rel ? x : 0, oy = rel ? y : 0;
+      if (C === 'Z') { if (cur) { cur.closed = true; x = sx; y = sy; } cur = null; prev = 'Z'; continue; }
+      if (C === 'M') {
+        var mx = num() + ox, my = num() + oy;
+        cur = { pts: [[mx, my]], closed: false }; out.push(cur); x = sx = mx; y = sy = my;
+        cmd = rel ? 'l' : 'L'; prev = 'M'; continue;
+      }
+      if (!cur) { cur = { pts: [[x, y]], closed: false }; out.push(cur); }
+      if (!isNum()) continue;
+      if (C === 'L') line(num() + ox, num() + oy);
+      else if (C === 'H') line(num() + (rel ? x : 0), y);
+      else if (C === 'V') line(x, num() + (rel ? y : 0));
+      else if (C === 'C') { var a1 = num() + ox, b1 = num() + oy, a2 = num() + ox, b2 = num() + oy, a3 = num() + ox, b3 = num() + oy; cubic(a1, b1, a2, b2, a3, b3); }
+      else if (C === 'S') { var r1x = /[CS]/.test(prev) ? 2 * x - lcx : x, r1y = /[CS]/.test(prev) ? 2 * y - lcy : y, s2 = num() + ox, t2 = num() + oy, s3 = num() + ox, t3 = num() + oy; cubic(r1x, r1y, s2, t2, s3, t3); }
+      else if (C === 'Q') { var q1 = num() + ox, w1 = num() + oy, q2 = num() + ox, w2 = num() + oy; quad(q1, w1, q2, w2); }
+      else if (C === 'T') { var tx1 = /[QT]/.test(prev) ? 2 * x - lqx : x, ty1 = /[QT]/.test(prev) ? 2 * y - lqy : y, tx2 = num() + ox, ty2 = num() + oy; quad(tx1, ty1, tx2, ty2); }
+      else if (C === 'A') { var arx = num(), ary = num(), aph = num(), afa = num(), afs = num(), ax = num() + ox, ay = num() + oy; arc(arx, ary, aph, !!afa, !!afs, ax, ay); }
+      else { i++; continue; }
+      prev = C;
+    }
+    return out.filter(function (r) { return r.pts.length >= 2; });
+  }
+  function svgElementRings(el, tol) {
+    var tag = el.tagName.toLowerCase(), f = function (a) { return parseFloat(el.getAttribute(a)) || 0; }, k, n, pts;
+    if (tag === 'path') return svgPathRings(el.getAttribute('d'), tol);
+    if (tag === 'rect') {
+      var x = f('x'), y = f('y'), w = f('width'), h = f('height'), rx = f('rx'), ry = f('ry');
+      if (!rx && ry) rx = ry; if (!ry && rx) ry = rx; rx = Math.min(rx, w / 2); ry = Math.min(ry, h / 2);
+      if (!rx) return [{ pts: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], closed: true }];
+      return svgPathRings('M' + (x + rx) + ',' + y + 'H' + (x + w - rx) + 'A' + rx + ',' + ry + ' 0 0 1 ' + (x + w) + ',' + (y + ry) + 'V' + (y + h - ry) + 'A' + rx + ',' + ry + ' 0 0 1 ' + (x + w - rx) + ',' + (y + h) + 'H' + (x + rx) + 'A' + rx + ',' + ry + ' 0 0 1 ' + x + ',' + (y + h - ry) + 'V' + (y + ry) + 'A' + rx + ',' + ry + ' 0 0 1 ' + (x + rx) + ',' + y + 'Z', tol);
+    }
+    if (tag === 'circle' || tag === 'ellipse') {
+      var cx = f('cx'), cy = f('cy'), erx = tag === 'circle' ? f('r') : f('rx'), ery = tag === 'circle' ? f('r') : f('ry');
+      n = Math.max(24, Math.min(128, Math.ceil(2 * Math.PI * Math.max(erx, ery) / tol))); pts = [];
+      for (k = 0; k < n; k++) pts.push([cx + erx * Math.cos(2 * Math.PI * k / n), cy + ery * Math.sin(2 * Math.PI * k / n)]);
+      return [{ pts: pts, closed: true }];
+    }
+    if (tag === 'polygon' || tag === 'polyline') {
+      var nums = (el.getAttribute('points') || '').match(/[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?/g) || []; pts = [];
+      for (k = 0; k + 1 < nums.length; k += 2) pts.push([+nums[k], +nums[k + 1]]);
+      return [{ pts: pts, closed: tag === 'polygon' }];
+    }
+    if (tag === 'line') return [{ pts: [[f('x1'), f('y1')], [f('x2'), f('y2')]], closed: false }];
+    return [];
+  }
+  function isWhite(c) {
+    if (!c) return false; var m = c.match(/\d+(\.\d+)?/g); if (!m || m.length < 3) return false;
+    return +m[0] > 235 && +m[1] > 235 && +m[2] > 235;
+  }
+  function svgToRegions(text) {
+    // put the SVG on the page (hidden) so the browser works out styles and transforms
+    var holder = document.createElement('div'); holder.style.cssText = 'position:absolute;left:-10000px;top:0;width:1000px;height:1000px;opacity:0;pointer-events:none';
+    var doc = new DOMParser().parseFromString(text, 'image/svg+xml'), root = doc.documentElement;
+    if (!root || root.nodeName.toLowerCase() !== 'svg' || doc.getElementsByTagName('parsererror').length) throw new Error('This file is not an SVG drawing.');
+    var svg = document.importNode(root, true); holder.appendChild(svg); document.body.appendChild(holder);
+    try {
+      var bb = null; try { bb = svg.getBBox(); } catch (e) { }
+      var size = bb && (bb.width || bb.height) ? Math.max(bb.width, bb.height) : 100, tol = size / 400;
+      var items = [];
+      svg.querySelectorAll('path,rect,circle,ellipse,polygon,polyline,line').forEach(function (el) {
+        if (el.closest('defs,clipPath,mask,symbol,pattern,marker')) return;
+        var st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || +st.opacity === 0) return;
+        var M = el.getCTM && el.getCTM(); if (!M) return;
+        var rings = svgElementRings(el, tol).map(function (r) { return { closed: r.closed, pts: r.pts.map(function (p) { return [M.a * p[0] + M.c * p[1] + M.e, M.b * p[0] + M.d * p[1] + M.f]; }) }; });
+        if (!rings.length) return;
+        var fill = st.fill, stroke = st.stroke, sw = parseFloat(st.strokeWidth) || 0, scale = Math.sqrt(Math.abs(M.a * M.d - M.b * M.c)) || 1;
+        var hasFill = fill && fill !== 'none' && +st.fillOpacity !== 0 && el.tagName.toLowerCase() !== 'line' && el.tagName.toLowerCase() !== 'polyline';
+        if (el.tagName.toLowerCase() === 'polyline' && fill && fill !== 'none' && el.getAttribute('fill') && el.getAttribute('fill') !== 'none') hasFill = true;
+        if (hasFill) items.push({ kind: 'fill', rings: rings.filter(function (r) { return r.pts.length >= 3; }).map(function (r) { return r.pts; }), white: isWhite(fill), evenodd: st.fillRule === 'evenodd' });
+        if (stroke && stroke !== 'none' && sw > 0 && +st.strokeOpacity !== 0) items.push({ kind: 'stroke', rings: rings, width: sw * scale, white: isWhite(stroke) });
+      });
+      return items;
+    } finally { document.body.removeChild(holder); }
+  }
+  function nestRings(rings) {
+    // outer rings and their holes, by how deeply each ring sits inside the others (even = solid, odd = hole)
+    var R = rings.map(function (p) { return { p: p, a: Math.abs(G.polyArea(p)) }; }).filter(function (r) { return r.a > 1e-9; }).sort(function (u, v) { return v.a - u.a; });
+    R.forEach(function (r, i) {
+      r.depth = 0; r.parent = -1;
+      for (var j = 0; j < i; j++) if (G.pointInPoly(r.p[0][0], r.p[0][1], R[j].p)) { r.depth++; if (r.parent < 0 || R[j].a < R[r.parent].a) r.parent = j; }
+    });
+    var regs = [];
+    R.forEach(function (r) { if (r.depth % 2 === 0) { r.reg = { outer: r.p, holes: [] }; regs.push(r.reg); } });
+    R.forEach(function (r) { if (r.depth % 2 === 1 && r.parent >= 0 && R[r.parent].reg) R[r.parent].reg.holes.push(r.p); });
+    return regs;
+  }
+  function svgImportDialog(file) {
+    var m = $('#modal'), base = (file.name || 'drawing').replace(/\.svg$/i, '');
+    m.innerHTML = '<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="svt"><h2 id="svt">Bring in “' + esc(base) + '”</h2>' +
+      '<p class="note">An SVG is a drawing made of exact outlines, so it comes in as shapes you can raise into 3D, use as an inlay, or cut as holes.</p>' +
+      '<div class="field"><label class="lbl" for="svSize">Size of the longest side</label><div style="display:flex;gap:8px;align-items:center"><input type="number" id="svSize" class="txt" value="' + (S.svgSize || 60) + '" min="2" max="250" step="1" style="max-width:120px"><span>mm</span></div></div>' +
+      '<div class="btns"><button class="primary" id="svShapes">Bring in as shapes</button><button class="ghost" id="svTrace">Trace it like a picture</button></div>' +
+      '<p class="note">Use tracing only if the shapes come out wrong (some drawings use effects that don’t turn into outlines).</p>' +
+      '<div class="btns"><button class="ghost" id="svNo">Cancel</button></div></div>';
+    m.classList.add('show');
+    $('#svNo').onclick = function () { m.classList.remove('show'); };
+    $('#svTrace').onclick = function () { m.classList.remove('show'); startTrace(file); };
+    $('#svShapes').onclick = function () {
+      var size = Math.max(2, Math.min(250, +$('#svSize').value || 60)); S.svgSize = size; m.classList.remove('show');
+      file.text().then(function (t) { importSvgShapes(t, base, size); }).catch(function (e) { toast('Could not read that SVG: ' + (e.message || e), 6000); });
+    };
+  }
+  function importSvgShapes(text, base, size) {
+    var items;
+    try { items = svgToRegions(text); } catch (e) { return toast(e.message || 'Could not read that SVG.', 6000); }
+    var parts = [];
+    items.forEach(function (it) {
+      var regs = it.kind === 'fill' ? nestRings(it.rings) : [];
+      if (it.kind === 'stroke') it.rings.forEach(function (r) { regs = regs.concat(G.strokeRegions(r.pts, it.width, r.closed)); });
+      regs.forEach(function (rg) { parts.push({ reg: rg, hole: it.white }); });
+    });
+    if (!parts.length) return toast('No filled or outlined shapes found in that SVG. Try “Trace it like a picture”.', 6000);
+    var all = G.bbox(parts.map(function (p) { return p.reg.outer; })), k = size / Math.max(all.w, all.h, 1e-9);
+    var c = toW(c2.clientWidth / 2, c2.clientHeight / 2);
+    var tf = function (p) { return [c[0] + (p[0] - all.cx) * k, c[1] - (p[1] - all.cy) * k]; };
+    snapshot();
+    var gid = parts.length > 1 ? (Date.now() % 1000000000) + 11 : null, ids = [], minA = 0.02;
+    parts.forEach(function (p, i) {
+      var outer = G.cleanPoly(p.reg.outer.map(tf), 1e-3);
+      if (outer.length < 3 || Math.abs(G.polyArea(outer)) < minA) return;
+      var holes = p.reg.holes.map(function (h) { return G.cleanPoly(h.map(tf), 1e-3); }).filter(function (h) { return h.length >= 3 && Math.abs(G.polyArea(h)) >= minA; });
+      var s = { id: S.nextId++, kind: 'line', raw: outer, holes: holes, smooth: 0, role: p.hole ? 'hole' : 'solid', z: 0, h: S.T, through: true, fil: S.fil || 1 };
+      if (gid) s.grp = gid; else s.name = base;
+      addObj(s); ids.push(s.id);
+    });
+    if (!ids.length) return toast('The shapes in that SVG are too small at this size.', 5000);
+    if (gid) S.groupNames[gid] = base;
+    S.sel = ids[0]; S.multi = ids.length > 1 ? ids : [];
+    changed(true);
+    var nh = parts.filter(function (p) { return p.hole; }).length;
+    toast('Brought in ' + ids.length + ' shape' + (ids.length === 1 ? '' : 's') + ' from ' + base + '.svg as the group “' + base + '”' + (nh ? ' (white areas became holes)' : '') + '. Raise it, or pick it under Inlay → My drawing.', 6500);
+  }
   function startTrace(file) {
     var url = URL.createObjectURL(file), img = new Image();
     img.onload = function () {
@@ -4094,7 +4264,24 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     return out;
   }
   function groupRegions(gid) { // the group's outline as one drawing (overlaps merged, hole members cut out)
-    var mem = GS().filter(function (x) { return x.grp === gid && x.kind !== 'mesh'; });
+    return regionsOf(GS().filter(function (x) { return x.grp === gid && x.kind !== 'mesh'; }));
+  }
+  function shapeRegions(s) { // any object's outline seen from above, as drawing regions (combined objects use the shapes they were made from)
+    if (!s) return [];
+    if (s.kind !== 'mesh') return [{ outer: outline(s), holes: s.holes || [] }];
+    var flat = (s.orig || []).filter(function (x) { return x.kind !== 'decal' && x.kind !== 'conn'; });
+    if (flat.length && flat.every(function (x) { return x.kind !== 'mesh'; })) {
+      var regs = regionsOf(flat);
+      if (regs.length) {
+        var b = meshOf(s).bounds(), o = s.origBox || b, ow = (o[3] - o[0]) || 1, oh = (o[4] - o[1]) || 1;
+        var kx = (b[3] - b[0]) / ow, ky = (b[4] - b[1]) / oh, ocx = (o[0] + o[3]) / 2, ocy = (o[1] + o[4]) / 2, ncx = (b[0] + b[3]) / 2, ncy = (b[1] + b[4]) / 2;
+        var f = function (p) { return [ncx + (p[0] - ocx) * kx, ncy + (p[1] - ocy) * ky]; };
+        return regs.map(function (r) { return { outer: r.outer.map(f), holes: (r.holes || []).map(function (h) { return h.map(f); }) }; });
+      }
+    }
+    return (s.sil || []).map(function (r) { return { outer: r.outer, holes: r.holes || [] }; });
+  }
+  function regionsOf(mem) {
     var sol = mem.filter(function (x) { return x.role !== 'hole'; }).map(function (x) { return { outer: outline(x), holes: x.holes || [] }; });
     var cut = mem.filter(function (x) { return x.role === 'hole'; }).map(outline);
     if (!sol.length) return [];
@@ -4126,13 +4313,12 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     if (I.src === 'shape' && isGid(I.srcId)) { var gr1 = groupRegions(+I.srcId.slice(2)); if (gr1.length) return normRegions(gr1); I.srcId = null; }
     if (I.src === 'shape') {
       var s = shapeById(I.srcId);
-      if (s && s.kind === 'mesh') s = null;
+      if (s && s.kind === 'mesh' && !shapeRegions(s).length) s = null;
       if (!s) { var c = GS().filter(function (x) { return x.kind !== 'mesh' && (x.id !== I.baseId || I.base !== 'shape'); }); s = c[c.length - 1]; }
       if (s) {
         I.srcId = s.id;
-        var r = { outer: outline(s), holes: s.holes || [] }, b = G.bbox([r.outer]);
-        var f = function (p) { return [(p[0] - b.cx) / b.w, (p[1] - b.cy) / b.w]; };
-        return [{ outer: r.outer.map(f), holes: r.holes.map(function (h) { return h.map(f); }) }];
+        var rr = shapeRegions(s);
+        if (rr.length) return normRegions(rr);
       }
       I.src = 'text';
     }
@@ -5121,9 +5307,13 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
   function groupOf(id) { var dd = shapeById(id); if (dd && dd.kind === 'decal') id = dd.target; if (dd && dd.kind === 'conn') id = dd.a; return partGroups().filter(function (g) { return g.ids.indexOf(id) >= 0; })[0] || null; }
   /* [{fil, mesh}] merged by color for the selected group (or everything) */
-  function drawParts() {
-    var groups = partGroups(), g = S.sel ? groupOf(S.sel) : null, by = {}, use = g ? [g] : groups;
+  function drawGroups() { // what a save or the 3D view covers: the selected part(s), else everything on this plate
+    var groups = partGroups(), g = S.sel ? groupOf(S.sel) : null, use = g ? [g] : groups;
     if (multiOn()) { use = []; selList().forEach(function (x) { var gg = groupOf(x.id); if (gg && use.indexOf(gg) < 0) use.push(gg); }); }
+    return use;
+  }
+  function drawParts() {
+    var by = {}, use = drawGroups();
     use.forEach(function (gr) { groupMesh(gr).forEach(function (p) { (by[p.fil] = by[p.fil] || new G.Mesh()).append(p.mesh); }); });
     return Object.keys(by).map(Number).sort().map(function (f) { return { fil: f, mesh: by[f] }; }).filter(function (p) { return p.mesh.f.length; });
   }
@@ -5744,8 +5934,30 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   var checkMesh = null;
   /* ---------------- My parts library (kept on this device) ---------------- */
   var LIB_KEY = 'printsketch-parts';
-  function libLoad() { try { return JSON.parse(localStorage.getItem(LIB_KEY) || '[]'); } catch (e) { return []; } }
-  function libStore(list) { try { localStorage.setItem(LIB_KEY, JSON.stringify(list)); return true; } catch (e) { toast('Not enough room on this device to keep that part. Delete some saved parts first.', 6000); return false; } }
+  // My parts live in the app's database (room for hundreds of MB), not the small browser store (about 5 MB) they used to share with everything else
+  var libCache = null;
+  function libLegacy() { try { return JSON.parse(localStorage.getItem(LIB_KEY) || '[]'); } catch (e) { return []; } }
+  function libLoad() { return (libCache || libLegacy()).slice(); }
+  function libInit() {
+    return idb().then(function (db) { return new Promise(function (ok) { var rq = db.transaction('kv').objectStore('kv').get('lib:parts'); rq.onsuccess = function () { ok(rq.result); }; rq.onerror = function () { ok(null); }; }); })
+      .then(function (v) {
+        if (typeof v === 'string') { try { libCache = JSON.parse(v); } catch (e) { libCache = []; } }
+        else {
+          libCache = libLegacy();
+          if (libCache.length) return idbKey('lib:parts', JSON.stringify(libCache)).then(function () { try { localStorage.removeItem(LIB_KEY); } catch (e) { } });
+        }
+      }).catch(function () { libCache = null; });
+  }
+  libInit();
+  function libStore(list) {
+    var json = JSON.stringify(list), prev = libCache;
+    libCache = list.slice();
+    idbKey('lib:parts', json).then(function () { try { localStorage.removeItem(LIB_KEY); } catch (e) { } }).catch(function () {
+      // no database here: fall back to the small store
+      try { localStorage.setItem(LIB_KEY, json); } catch (e) { libCache = prev; toast('Not enough room on this device to keep that part. Delete some saved parts first.', 6000); }
+    });
+    return true;
+  }
   function partBundle() { // the selected part(s) with their holes, inlays and connections
     var ids = {}, list = multiOn() ? selList() : (S.sel ? [shapeById(S.sel)] : []);
     list.forEach(function (s) { if (!s) return; if (s.kind === 'decal') s = shapeById(s.target); var g = groupOf(s.id); (g ? g.mem.concat(g.cuts) : [s]).forEach(function (x) { ids[x.id] = 1; }); groupMembers(s).forEach(function (x) { ids[x.id] = 1; }); });
@@ -6030,18 +6242,27 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     if (which === 'stl') blobDownload(base + '.stl', stl); else blobDownload(base + '.3mf', mf);
     toast('Saved ' + base + (which === 'stl' ? '.stl' : '.3mf') + '.' + lightNote, lightNote ? 5000 : undefined);
   }
+  function groupsToObjects(groups) { // one Bambu Studio object per separate part, its colors (inlays) as parts of that object
+    var objs = [];
+    groups.forEach(function (gr) {
+      var by = {};
+      groupMesh(gr).forEach(function (p) { (by[p.fil] = by[p.fil] || new G.Mesh()).append(p.mesh); });
+      var first = shapeById(gr.solidIds[0]) || {}, nm = (first.grp && S.groupNames[first.grp]) || first.name || ('Object ' + (objs.length + 1));
+      var fils = Object.keys(by).map(Number).sort().filter(function (f) { return by[f].f.length; });
+      var parts = fils.map(function (f, i) { return { name: nm + (fils.length > 1 ? (i === 0 ? '' : ' \u00b7 color ' + f) : ''), mesh: by[f], color: filColor(f), fil: f }; });
+      // the part with the most plastic first, so Bambu Studio treats it as the body
+      parts.forEach(function (p) { p.vol = Math.abs(G.signedVolume(p.mesh)); });
+      parts.sort(function (a, b) { return b.vol - a.vol; });
+      parts.forEach(function (p, i) { p.name = i === 0 ? nm : nm + ' \u00b7 color ' + p.fil; });
+      if (parts.length) objs.push({ name: nm, parts: parts });
+    });
+    return objs;
+  }
   function allPlatesParts() { // every plate with its objects, each object split by filament
     var keep = S.plate, out = [];
     S.plates.forEach(function (pl) {
       S.plate = pl.id;
-      var objs = [];
-      partGroups().forEach(function (gr) {
-        var by = {};
-        groupMesh(gr).forEach(function (p) { (by[p.fil] = by[p.fil] || new G.Mesh()).append(p.mesh); });
-        var first = shapeById(gr.solidIds[0]) || {}, nm = (first.grp && S.groupNames[first.grp]) || first.name || ('Object ' + (objs.length + 1));
-        var parts = Object.keys(by).map(Number).sort().filter(function (f) { return by[f].f.length; }).map(function (f) { return { name: nm + (Object.keys(by).length > 1 ? ' \u00b7 Filament ' + f : ''), mesh: by[f], color: filColor(f), fil: f }; });
-        if (parts.length) objs.push({ name: nm, parts: parts });
-      });
+      var objs = groupsToObjects(partGroups());
       if (objs.length) out.push({ name: pl.name, objects: objs });
     });
     S.plate = keep;
@@ -6056,13 +6277,13 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     var mf = G.threeMFPlates(base, plates, 256, S.filaments);
     if (DL) {
       DL.save({ filename: base + '.zip', data: new Blob([G.zip([{ name: base + '.3mf', data: mf }])]) }).then(function () {
-        toast('Saved ' + base + '.zip with ' + plates.length + ' plates. Unzip it and open the .3mf in Bambu Studio.' + lightNote, 6000);
+        toast('Saved ' + base + '.zip' + (plates.length > 1 ? ' with ' + plates.length + ' plates' : '') + '. Unzip it and open the .3mf in Bambu Studio.' + lightNote, 6000);
       }).catch(function (e) { if (e && e.code !== 'declined') toast('Could not save: ' + (e.message || e.code)); });
       return;
     }
     if (inArtifact) { toast('Saving is still starting up. Try again in a moment.'); return; }
     blobDownload(base + '.3mf', mf);
-    toast('Saved ' + base + '.3mf with ' + plates.length + ' plates.' + lightNote, 5000);
+    toast('Saved ' + base + '.3mf' + (plates.length > 1 ? ' with ' + plates.length + ' plates' : '') + '.' + lightNote, 5000);
   }
   function emptyMesh(m) { return !m || !m.f.length; }
   function safeFile(n) { return (n || '').replace(/[^\w\- ()]+/g, '').trim().replace(/\s+/g, ' ') || 'printsketch-part'; }
@@ -6081,6 +6302,15 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       if (S.tab === 'draw' && allPl) {
         var pls = allPlatesParts(); if (!pls.length) return toast('Draw a shape first.');
         S.lastSave.draw = name; deliverPlates(file, pls); return;
+      }
+      if (S.tab === 'draw' && which !== 'stl') {
+        // each separate part is its own object in Bambu Studio; an inlay stays a part of the object it sits in
+        var use = drawGroups(), objs = groupsToObjects(use); if (!objs.length) return toast('Draw a shape first.');
+        if (objs.length === 1 && name) { objs[0].name = name; objs[0].parts[0].name = name; }
+        S.lastSave.draw = name;
+        var pl0 = S.plates.filter(function (p) { return p.id === S.plate; })[0];
+        deliverPlates(file, [{ name: pl0 ? pl0.name : '', objects: objs }]);
+        return;
       }
       if (S.tab === 'draw') {
         var parts = drawParts(); if (!parts.length) return toast('Draw a shape first.');
@@ -6508,7 +6738,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     }
     else if (d.src !== 'shape') h += '<div class="field"><input type="text" class="txt" data-dtext="1" value="' + esc(d.text || '') + '" placeholder="Type here" aria-label="Inlay text"></div>' + fontControls('decal', d.font);
     else {
-      var dr = flatSolids().concat(GS().filter(function (x) { return x.role === 'hole' && x.kind !== 'mesh'; }));
+      var dr = flatSolids().concat(GS().filter(function (x) { return (x.role === 'hole' && x.kind !== 'mesh') || (x.kind === 'mesh' && x.compound && x.role !== 'hole'); })).filter(function (x) { return x.id !== d.target; });
       h += d.regs && d.regs.length ? '<p class="note">Using your drawing. Pick another to swap it.</p>' : '<p class="note">Pick one of your drawings. It moves into the inlay (Undo brings it back).</p>';
       h += dr.length ? '<div class="field"><select data-dshape="1" aria-label="Drawing for the inlay"><option value="">Choose a drawing…</option>' + groupOptions(null) + dr.map(function (x) { return '<option value="' + x.id + '">' + esc(shapeLabel(x)) + '</option>'; }).join('') + '</select></div>' : '<p class="note">Draw a shape in 2D first.</p>';
     }
@@ -6550,7 +6780,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     h += stepper('inlay.T', 'Base thickness', 'mm', 0.5, 1, 50, 1);
     h += seg('inlay.src', 'Inlay', [['text', 'Text'], ['shape', 'My drawing']]);
     if (I.src === 'text') h += '<div class="field"><input type="text" class="txt" data-text="inlay.text" value="' + (I.text || '').replace(/"/g, '&quot;') + '" placeholder="Type here" aria-label="Inlay text"></div>' + fontControls('inlay', I.font);
-    else if (flatSolids().length) h += '<div class="field"><select data-sel="inlay.srcId" aria-label="Inlay shape">' + groupOptions(I.srcId) + shapeOptions(I.srcId, function (s) { return s.kind !== 'mesh'; }) + '</select></div>';
+    else if (flatSolids().length) h += '<div class="field"><select data-sel="inlay.srcId" aria-label="Inlay shape">' + groupOptions(I.srcId) + shapeOptions(I.srcId, function (s) { return s.kind !== 'mesh' || (s.compound && s.role !== 'hole'); }) + '</select></div>';
     else h += '<p class="note">Draw a shape on the Draw tab first.</p>';
     h += stepper('inlay.w', 'Inlay width', 'mm', 2, 3, 250, 1);
     h += '<div class="field"><span class="lbl">Turn and place</span><div class="seg" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button data-act="irotL">⟲ 15°</button><button data-act="irotR">⟳ 15°</button><button data-act="icenter">Center</button></div></div>';
@@ -6947,8 +7177,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       var de = shapeById(S.sel), src = shapeById(+t.value);
       if (de && src) {
         snapshot();
-        var o = outline(src), bb = G.bbox([o]), f = function (p) { return [(p[0] - bb.cx) / bb.w, (p[1] - bb.cy) / bb.w]; };
-        de.regs = [{ outer: o.map(f), holes: (src.holes || []).map(function (hh) { return hh.map(f); }) }];
+        de.regs = normRegions(shapeRegions(src));
         de.src = 'shape';
         S.shapes = S.shapes.filter(function (x) { return x !== src; });
         changed(true);
@@ -6971,8 +7200,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     if ((a = t.getAttribute('data-text'))) { renderPanel(); return; }
     if (t.getAttribute('data-name')) { renderHud(); return; }
   });
-  $('#file').addEventListener('change', function (e) { var f = e.target.files[0]; if (f) startTrace(f); e.target.value = ''; });
-  $('#file3d').addEventListener('change', function (e) { var f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; });
+  $('#file').addEventListener('change', function (e) { var f = e.target.files[0]; if (f) { if (/\.svg$/i.test(f.name) || f.type === 'image/svg+xml') svgImportDialog(f); else startTrace(f); } e.target.value = ''; });
+  $('#file3d').addEventListener('change', function (e) { var f = e.target.files[0]; if (f) { if (/\.svg$/i.test(f.name) || f.type === 'image/svg+xml') svgImportDialog(f); else importFile(f); } e.target.value = ''; });
   window.addEventListener('keydown', function (e) {
     if (e.target.getAttribute && e.target.getAttribute('data-name') && e.key === 'Enter') { e.target.blur(); return; }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
