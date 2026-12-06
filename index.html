@@ -990,6 +990,36 @@ var G = (function () {
     var px = Math.max(0.04, Math.min(0.15, Math.max(W, H) / 1200));
     return rasterRegions(polys, -W / 2, -H / 2, W / 2, H / 2, px);
   }
+  /* holes for a see-through (mesh) wall: only whole holes that fit inside the W x H area, laid out in rows
+     offset by half a hole. cell = hole size, line = rib between holes. Shapes print standing up without support:
+     hexagons point up, diamonds point up, round holes get a 45 degree pointed top (teardrop). */
+  var HOLE_PATTERNS = ['hexholes', 'diamonds', 'roundholes', 'slots'];
+  function holeRegions(type, W, H, cell, line) {
+    cell = Math.max(1.5, cell); line = Math.max(0.4, line);
+    var out = [], k, rr = cell / 2, shape, hw, hh, px, py;
+    if (type === 'diamonds') {
+      px = cell + line * Math.SQRT2; py = px / 2; hw = hh = rr;
+      shape = function (x, y) { return [[x, y - rr], [x + rr, y], [x, y + rr], [x - rr, y]]; };
+    } else if (type === 'roundholes') {
+      px = cell + line; py = px * Math.sqrt(3) / 2; hw = rr; hh = rr;
+      var top = rr * Math.SQRT2;
+      shape = function (x, y) { var o = []; for (k = 0; k <= 18; k++) { var a = -Math.PI / 4 - k * (1.5 * Math.PI / 18); o.push([x + rr * Math.cos(a), y + rr * Math.sin(a)]); } o.push([x, y + top]); return o.reverse(); };
+      hh = rr; // the point fits in the rib above, which is offset sideways
+    } else if (type === 'slots') { // tall slots with pointed ends: cell = slot width, 4x as tall
+      var sh = cell * 4; px = cell + line; py = sh + line; hw = rr; hh = sh / 2;
+      shape = function (x, y) { return [[x, y - sh / 2], [x + rr, y - sh / 2 + rr], [x + rr, y + sh / 2 - rr], [x, y + sh / 2], [x - rr, y + sh / 2 - rr], [x - rr, y - sh / 2 + rr]]; };
+    } else { // hexagons with a point at the top; cell is across the flat sides
+      var R = cell / Math.sqrt(3); px = cell + line; py = px * Math.sqrt(3) / 2; hw = rr; hh = R;
+      shape = function (x, y) { var o = []; for (k = 0; k < 6; k++) { var a = Math.PI / 2 + k * Math.PI / 3; o.push([x + R * Math.cos(a), y + R * Math.sin(a)]); } return o; };
+    }
+    if (H < 2 * hh || W < 2 * hw) return [];
+    var nr = Math.floor((H - 2 * hh) / py + 1e-6) + 1, full = Math.floor((W - 2 * hw) / px + 1e-6) + 1, y0 = -(nr - 1) * py / 2;
+    for (var j = 0; j < nr; j++) { // every other row is one hole shorter and sits half a step over, so the ribs run diagonally
+      var nc = j % 2 ? full - 1 : full, x0 = -(nc - 1) * px / 2;
+      for (var i = 0; i < nc; i++) out.push({ outer: shape(x0 + i * px, y0 + j * py), holes: [] });
+    }
+    return out;
+  }
   /* ---------------- knitted surface texture over a whole model ---------------- */
   // height (0..1) of a knit surface at (u, v); v is "up" (stitches point down), the pattern repeats every `cell` across
   function knitHeight(type, u, v, cell) {
@@ -1737,7 +1767,7 @@ var G = (function () {
     return out;
   }
   /* cut holes (prisms) out of a mesh. cuts: [{pts, z0, z1}] */
-  function cutMesh(m, cuts, step) {
+  function cutMesh(m, cuts, step, byLevels) {
     step = step || 0.2;
     var b = m.bounds(), zmin = b[2], zmax = b[5];
     var rel = cuts.filter(function (c) {
@@ -1753,9 +1783,16 @@ var G = (function () {
     var lo = zA > zmin + 1e-4 ? zA + eps : zmin, hi = zB < zmax - 1e-4 ? zB - eps : zmax;
     var n = Math.max(1, Math.ceil((hi - lo) / step)), dz = (hi - lo) / n;
     if (n > 600) { n = 600; dz = (hi - lo) / n; }
+    var lv = null;
+    if (byLevels) { // layers only where the shape changes: at its own corner heights (exact for flat walls)
+      var zs = {}; for (var vi = 2; vi < m.v.length; vi += 3) { var zz = m.v[vi]; if (zz > lo + 1e-4 && zz < hi - 1e-4) zs[Math.round(zz * 1e4)] = 1; }
+      rel.forEach(function (c) { [c.z0, c.z1].forEach(function (zz) { if (zz > lo + 1e-4 && zz < hi - 1e-4) zs[Math.round(zz * 1e4)] = 1; }); });
+      var ks = Object.keys(zs).map(function (k) { return k / 1e4; }).sort(function (x, y) { return x - y; });
+      if (ks.length < 60) { lv = [lo].concat(ks, [hi]); n = lv.length - 1; }
+    }
     var prev = null;
     for (var i = 0; i < n; i++) {
-      var a = lo + i * dz, bz = a + dz, mid = a + dz / 2 + 1.37e-6;
+      var a = lv ? lv[i] : lo + i * dz, bz = lv ? lv[i + 1] : a + dz, mid = (a + bz) / 2 + 1.37e-6;
       var sec = sliceMesh(m, mid, null, true);
       var act = rel.filter(function (c) { return c.z0 < mid && c.z1 > mid; }).map(function (c) { return c.pts; });
       var regs;
@@ -1830,6 +1867,13 @@ var G = (function () {
   function surfaceInlay(target, F, regions, depth, mode) {
     var inl = new Mesh();
     if (!regions.length) return { target: target, inlay: inl };
+    if (mode === 'thru') { // holes right through the wall: nothing is left to fill them
+      try { var ar = thruAround(target, F, regions, depth); if (ar) return { target: ar, inlay: inl }; } catch (eA) { }
+      // in the wall's own frame the holes run straight down: cut them as layers, the same way holes in drawn shapes are cut
+      var lc = cutMesh(toFrame(target, F), regions.map(function (r) { return { pts: r.outer, z0: -depth, z1: 2.5 }; }), 0.2, true);
+      regions.forEach(function (r) { r.holes.forEach(function (h) { lc.append(extrude(h, [], -depth, 0)); }); }); // the middles of letters stay
+      return { target: closeTJunctions(fromFrame(lc, F)), inlay: inl };
+    }
     try { var pj = imprintInlay(target, F, regions, depth, mode, 0); if (pj) return pj; } catch (err0) { }
     var top = mode === 'raised' ? depth : (mode === 'sunken' ? -Math.min(0.4, depth - 0.2) : 0);
     var bot = mode === 'raised' ? 0 : -depth;
@@ -2006,7 +2050,7 @@ var G = (function () {
   function polysToTris(polys, tris) { polys.forEach(function (p) { for (var i = 1; i + 1 < p.vs.length; i++) { var a = p.vs[0], b = p.vs[i], c = p.vs[i + 1]; tris.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]); } }); return tris; }
   /* target minus cutter, and target ∩ cutter, working only on the target's triangles near the cutter.
      Returns {rest: Mesh (target with the pocket), piece: Mesh (the material that was inside the cutter)} */
-  function localCut(target, cutter, margin) {
+  function localCut(target, cutter, margin, restOnly) {
     margin = margin == null ? 0.6 : margin;
     var cb = cutter.bounds(), v = target.v, near = [], far = [];
     for (var q = 0; q < target.f.length; q += 3) {
@@ -2020,6 +2064,12 @@ var G = (function () {
     var A = new BNode(meshPolys(target, near)), B = new BNode(meshPolys(cutter));
     A.invert(); A.clipTo(B); B.clipTo(A); B.invert(); B.clipTo(A); B.invert(); A.build(B.all()); A.invert();
     var restPolys = A.all();
+    if (restOnly) {
+      var tr = [];
+      far.forEach(function (q2) { for (var k2 = 0; k2 < 3; k2++) { var i2 = target.f[q2 + k2] * 3; tr.push(v[i2], v[i2 + 1], v[i2 + 2]); } });
+      polysToTris(restPolys, tr);
+      return { rest: indexMesh(tr), piece: new Mesh() };
+    }
     // intersect: a.invert(); b.clipTo(a); b.invert(); a.clipTo(b); b.clipTo(a); a.build(b.all()); a.invert();
     var A2 = new BNode(meshPolys(target, near)), B2 = new BNode(meshPolys(cutter));
     A2.invert(); B2.clipTo(A2); B2.invert(); A2.clipTo(B2); B2.clipTo(A2); A2.build(B2.all()); A2.invert();
@@ -2364,6 +2414,41 @@ var G = (function () {
     var b = target.bounds(), cx = (b[0] + b[3]) / 2, cy = (b[1] + b[4]) / 2, dx = F.o[0] - cx, dy = F.o[1] - cy;
     return { cx: cx, cy: cy, R: Math.max(1, Math.hypot(dx, dy)), th0: Math.atan2(dy, dx), z0: F.o[2] };
   }
+  /* holes straight through the wall of an upright round part (cup, vase, can), pointing at its middle.
+     Only a wedge of wall around the holes is rebuilt: it is unrolled flat, cut exactly, and rolled back up.
+     Returns null when the part isn't round enough here (then the straight cut is used). */
+  function thruAround(target, F, regs, depth) {
+    var A = aroundInfo(target, F), R0 = A.R, th0 = A.th0, c = [A.cx, A.cy];
+    var rad = [Math.cos(th0), Math.sin(th0)], tan = [-Math.sin(th0), Math.cos(th0)];
+    if (Math.abs(F.u[2]) < 0.95 || F.n[0] * rad[0] + F.n[1] * rad[1] < 0.95 || R0 < 6) return null;
+    var loc = toFrame(target, F), Rf = frameRadius(loc, 'r', 3);
+    if (!Rf || Math.abs(Rf - R0) > R0 * 0.15) return null; // not a round part around its middle
+    var sg = (F.r[0] * tan[0] + F.r[1] * tan[1]) >= 0 ? 1 : -1, z0 = F.o[2] + 0;
+    var rings = regs.map(function (r) { var f = function (p) { return [sg * p[0], p[1] + z0]; }; return { outer: r.outer.map(f), holes: r.holes.map(function (h) { return h.map(f); }) }; });
+    var bb = bbox(rings.map(function (r) { return r.outer; })), mg = 1.2, s0 = bb.minX - mg, s1 = bb.maxX + mg, zb0 = bb.minY - mg, zb1 = bb.maxY + mg;
+    var tb = target.bounds();
+    if ((s1 - s0) / R0 > 2.6 || zb0 <= tb[2] + 0.05 || zb1 >= tb[5] - 0.05) return null;
+    // clip by a vertical plane through the middle at angle phi; keep the side toward bigger angles (side > 0) or smaller
+    var half = function (m, phi, side) {
+      var e1 = [-Math.sin(phi), Math.cos(phi)], e2 = [-Math.cos(phi), -Math.sin(phi)];
+      var t = m.clone().transform(function (x, y, z) { var dx = x - c[0], dy = y - c[1]; return [dx * e1[0] + dy * e1[1], dx * e2[0] + dy * e2[1], z]; });
+      return clipMeshAxis(t, 'x', 0, side < 0).transform(function (a, b, z) { return [c[0] + a * e1[0] + b * e2[0], c[1] + a * e1[1] + b * e2[1], z]; });
+    };
+    var p1 = th0 + s0 / R0, p2 = th0 + s1 / R0;
+    var H1 = half(target, p1, 1), rest = half(target, p1, -1);
+    rest.append(half(H1, p2, 1));
+    var W = half(H1, p2, -1);
+    rest.append(clipMesh(W, zb0, true)); rest.append(clipMesh(W, zb1, false));
+    var P = clipMesh(clipMesh(W, zb0, false), zb1, true);
+    // unroll: (distance around, height, distance from the middle)
+    P.transform(function (x, y, z) { var dx = x - c[0], dy = y - c[1], th = Math.atan2(dy, dx) - th0; while (th > Math.PI) th -= 2 * Math.PI; while (th <= -Math.PI) th += 2 * Math.PI; return [th * R0, z, Math.hypot(dx, dy)]; });
+    var cut = cutMesh(P, rings.map(function (r) { return { pts: r.outer, z0: R0 - depth, z1: R0 + 2 }; }), 0.2, true);
+    rings.forEach(function (r) { r.holes.forEach(function (h) { cut.append(extrude(h, [], R0 - depth, R0)); }); });
+    subdivideX(cut, Math.max(0.6, Math.sqrt(8 * R0 * 0.03))); // short enough that the rolled-up faces stay within 0.03 mm of round
+    cut.transform(function (sv, z, r) { var th = th0 + sv / R0; return [c[0] + r * Math.cos(th), c[1] + r * Math.sin(th), z]; });
+    rest.append(cut);
+    return rest;
+  }
   /* regs are in (s, b): s = distance around at the reference radius, b = height above the inlay's center */
   function surfaceInlayAround(target, F, regs, depth, mode) {
     var A = aroundInfo(target, F), v = target.v, f = target.f, loc = new Mesh(), nv = v.length / 3;
@@ -2456,6 +2541,7 @@ var G = (function () {
   }
   /* inlay that bends around a curved (cylinder-like) surface. Falls back to the flat version on flat faces. */
   function surfaceInlayWrap(target, F, regions, depth, mode) {
+    if (mode === 'thru') return surfaceInlay(target, F, regions, depth, mode); // holes go straight in, even on a curve
     if (!regions.length) return surfaceInlay(target, F, regions, depth, mode);
     var loc = toFrame(target, F), Rr = frameRadius(loc, 'r', 3), Ru = frameRadius(loc, 'u', 3);
     if (!Rr && !Ru) return surfaceInlay(target, F, regions, depth, mode);
@@ -2890,7 +2976,7 @@ var G = (function () {
     rectPts: rectPts, circlePts: circlePts, roundRectPts: roundRectPts, transformPts: transformPts,
     Mesh: Mesh, threeMFPlates: threeMFPlates, simplifyMesh: simplifyMesh, extrude: extrude, box: box, xCylinder: xCylinder, checkClosed: checkClosed, signedVolume: signedVolume,
     plainPart: plainPart, inlayParts: inlayParts, hingeBox: hingeBox, hingeBoxParams: hingeBoxParams, lidRotate: lidRotate,
-    traceMask: traceMask, strokeRegions: strokeRegions, patternRegions: patternRegions, PATTERNS: PATTERNS, unionRegions: unionRegions, layeredPart: layeredPart, meshAndPrism: meshAndPrism, clipMeshAxis: clipMeshAxis, cutRegion: cutRegion, connFrame: connFrame, placeMesh: placeMesh, hingeParts: hingeParts, dovetailShapes: dovetailShapes, rayMesh: rayMesh, surfaceFrame: surfaceFrame, surfaceInlay: surfaceInlay, surfaceInlayWrap: surfaceInlayWrap, localCut: localCut, closeTJunctions: closeTJunctions, boxCut: boxCut, projectedInlay: projectedInlay, imprintInlay: imprintInlay, closedByIndex: closedByIndex, aroundInfo: aroundInfo, surfaceInlayAround: surfaceInlayAround, decodePaint: decodePaint, encodePaint: encodePaint, subdivideX: subdivideX, toFrame: toFrame, fromFrame: fromFrame, parseSTL: parseSTL, parse3MF: parse3MF, readZip: readZip, inflateRaw: inflateRaw, silhouette: silhouette, sliceMesh: sliceMesh, clipMesh: clipMesh, clipToPlate: clipToPlate, cutMesh: cutMesh, meshFlipWinding: meshFlipWinding, insetRegion: insetRegion, insetLevels: insetLevels, outsetRegion: outsetRegion, threadedJar: threadedJar, lathe: lathe, loft: loft, resampleRing: resampleRing, alignRing: alignRing, cupSolid: cupSolid, edgeSlabs: edgeSlabs, isConvex: isConvex, stlBinary: stlBinary, threeMF: threeMF, zip: zip, crc32: crc32
+    traceMask: traceMask, strokeRegions: strokeRegions, patternRegions: patternRegions, PATTERNS: PATTERNS, holeRegions: holeRegions, HOLE_PATTERNS: HOLE_PATTERNS, unionRegions: unionRegions, layeredPart: layeredPart, meshAndPrism: meshAndPrism, clipMeshAxis: clipMeshAxis, cutRegion: cutRegion, connFrame: connFrame, placeMesh: placeMesh, hingeParts: hingeParts, dovetailShapes: dovetailShapes, rayMesh: rayMesh, surfaceFrame: surfaceFrame, surfaceInlay: surfaceInlay, surfaceInlayWrap: surfaceInlayWrap, localCut: localCut, closeTJunctions: closeTJunctions, boxCut: boxCut, projectedInlay: projectedInlay, imprintInlay: imprintInlay, closedByIndex: closedByIndex, aroundInfo: aroundInfo, surfaceInlayAround: surfaceInlayAround, thruAround: thruAround, decodePaint: decodePaint, encodePaint: encodePaint, subdivideX: subdivideX, toFrame: toFrame, fromFrame: fromFrame, parseSTL: parseSTL, parse3MF: parse3MF, readZip: readZip, inflateRaw: inflateRaw, silhouette: silhouette, sliceMesh: sliceMesh, clipMesh: clipMesh, clipToPlate: clipToPlate, cutMesh: cutMesh, meshFlipWinding: meshFlipWinding, insetRegion: insetRegion, insetLevels: insetLevels, outsetRegion: outsetRegion, threadedJar: threadedJar, lathe: lathe, loft: loft, resampleRing: resampleRing, alignRing: alignRing, cupSolid: cupSolid, edgeSlabs: edgeSlabs, isConvex: isConvex, stlBinary: stlBinary, threeMF: threeMF, zip: zip, crc32: crc32
   };
 })();
 if (typeof module !== 'undefined') module.exports = G;
@@ -3222,7 +3308,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.28';
+  var VERSION = '1.29';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -4407,7 +4493,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   var gmCache = new Map();
   function groupMesh(gr) {
     var key = S.filaments.length + '/' + gr.mem.concat(gr.cuts).map(function (s) { return [s.edgeT, s.edgeTs, s.edgeB, s.edgeBs, s.flareT, s.flareTs, s.flareB, s.flareBs, s.dir, s.M, s.head, s.nut, s.id, s.fil, S.shapes.indexOf(s), s.kind, s.role, s.z, s.h, s.through, s.smooth, s.raw.length, s.raw[0], s.raw[s.raw.length >> 1], s.mesh ? s.mesh.v.length + ':' + s.mesh.v.slice(0, 3).join(',') + ':' + s.mesh.v.slice(-3).join(',') : ''].join('|'); }).join('#');
-    key += '@' + gr.mem.map(function (m) { return JSON.stringify(decalsOn(m.id).map(function (d) { return [d.id, d.src, d.text, d.font, d.regs ? d.regs.length : 0, d.F, d.w, d.rot, d.mode, d.layers, d.fil, d.wrap, d.pat, d.ph, d.cell, d.line, d.around]; })); }).join(',');
+    key += '@' + gr.mem.map(function (m) { return JSON.stringify(decalsOn(m.id).map(function (d) { return [d.id, d.src, d.text, d.font, d.regs ? d.regs.length : 0, d.F, d.w, d.rot, d.mode, d.layers, d.fil, d.wrap, d.pat, d.ph, d.cell, d.line, d.around, d.thru]; })); }).join(',');
     key += '&' + JSON.stringify(S.shapes.filter(function (c) { return c.kind === 'conn' && gr.mem.some(function (m) { return m.id === c.a || m.id === c.b; }); }).map(cleanShape));
     if (gmCache.has(key)) { var hit = gmCache.get(key); (hit.decalMeshes || []).forEach(function (dm) { var d = shapeById(dm.id); if (d) d._mesh = dm.mesh; }); return hit; }
     var res = buildGroupMesh(gr);
@@ -5212,25 +5298,37 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
   var patCache = new Map();
   /* put one inlay into a mesh: straight on, bent around a curve, or all the way around a round part */
+  /* how far a through-cut has to go: the wall's thickness under the inlay (a bit more, so it opens cleanly) */
+  function wallDepth(mesh, d) {
+    var F = d.F, w = (d.w || 40) / 2, hh = decv(d, 'ph') / 2, best = 0, n = F.n, back = [-n[0], -n[1], -n[2]];
+    [-0.9, 0, 0.9].forEach(function (fa) { [-0.9, 0, 0.9].forEach(function (fb) {
+      var o = [0, 1, 2].map(function (k) { return F.o[k] + fa * w * F.r[k] + fb * hh * F.u[k] + n[k] * 2; });
+      var h1 = G.rayMesh(mesh, o, back); if (!h1 || h1.t > 60) return; // in through the outside...
+      var h2 = G.rayMesh(mesh, h1.p.map(function (x, k) { return x + back[k] * 0.01; }), back); if (!h2 || h2.t > 30) return; // ...and out the inside
+      best = Math.max(best, h1.t - 2 + h2.t + 0.01);
+    }); });
+    return best ? Math.min(best + 0.6, 60) : 3;
+  }
   function applyOneDecal(mesh, d, regs) {
     var depth = Math.max(0.2, (d.layers || 3) * LAYER), mode = d.mode || 'flush';
+    if (mode === 'thru') { depth = d.thru > 0 ? d.thru : wallDepth(mesh, d); return G.surfaceInlay(mesh, d.F, regs, depth, mode); }
     if (decv(d, 'around')) {
       var A = G.aroundInfo(mesh, d.F), C = 2 * Math.PI * A.R;
       if (d.src === 'pattern') {
         var n = Math.max(3, Math.round(C / decv(d, 'cell'))), cell = C / n, key = ['around', decv(d, 'pat'), C.toFixed(3), decv(d, 'ph'), cell.toFixed(4), decv(d, 'line')].join('|');
         regs = patCache.get(key);
-        if (!regs) { regs = G.patternRegions(decv(d, 'pat'), C, decv(d, 'ph'), cell, decv(d, 'line')); patCache.set(key, regs); }
+        if (!regs) { regs = (G.HOLE_PATTERNS.indexOf(decv(d, 'pat')) >= 0 ? G.holeRegions : G.patternRegions)(decv(d, 'pat'), C, decv(d, 'ph'), cell, decv(d, 'line')); patCache.set(key, regs); }
       }
       return G.surfaceInlayAround(mesh, d.F, regs, depth, mode);
     }
     return (d.wrap !== false ? G.surfaceInlayWrap : G.surfaceInlay)(mesh, d.F, regs, depth, mode);
   }
-  var DEC_DEF = { pat: 'crisscross', ph: 30, cell: 5, line: 0.8, around: false };
+  var DEC_DEF = { pat: 'crisscross', ph: 30, cell: 5, line: 0.8, around: false, thru: 0 };
   function decv(d, k) { return d[k] != null ? d[k] : DEC_DEF[k]; }
   function decalRegions(d) {
     if (d.src === 'pattern') {
       var key = [decv(d, 'pat'), d.w || 40, decv(d, 'ph'), decv(d, 'cell'), decv(d, 'line')].join('|'), regs = patCache.get(key);
-      if (!regs) { regs = G.patternRegions(decv(d, 'pat'), d.w || 40, decv(d, 'ph'), decv(d, 'cell'), decv(d, 'line')); if (patCache.size > 20) patCache.clear(); patCache.set(key, regs); }
+      if (!regs) { regs = (G.HOLE_PATTERNS.indexOf(decv(d, 'pat')) >= 0 ? G.holeRegions : G.patternRegions)(decv(d, 'pat'), d.w || 40, decv(d, 'ph'), decv(d, 'cell'), decv(d, 'line')); if (patCache.size > 20) patCache.clear(); patCache.set(key, regs); }
       var a0 = (d.rot || 0) * Math.PI / 180, c0 = Math.cos(a0), s0 = Math.sin(a0), fr = function (p) { return [p[0] * c0 - p[1] * s0, p[0] * s0 + p[1] * c0]; };
       return regs.map(function (r) { return { outer: r.outer.map(fr), holes: r.holes.map(function (h) { return h.map(fr); }) }; });
     }
@@ -5251,7 +5349,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
   function decalCached(mesh, d, regs) {
     var rk = regs.length + ':' + regs.map(function (r) { return r.outer.length + ',' + r.outer[0] + ',' + r.holes.length; }).join(';');
-    var key = meshKey(mesh) + '|' + JSON.stringify([d.src, d.text, d.font, d.F, d.w, d.rot, d.mode, d.layers, d.wrap, d.pat, d.ph, d.cell, d.line, d.around]) + '|' + rk;
+    var key = meshKey(mesh) + '|' + JSON.stringify([d.src, d.text, d.font, d.F, d.w, d.rot, d.mode, d.layers, d.wrap, d.pat, d.ph, d.cell, d.line, d.around, d.thru]) + '|' + rk;
     var hit = decCache.get(d.id); if (hit && hit.key === key) return hit.r;
     var r = applyOneDecal(mesh, d, regs);
     decCache.set(d.id, { key: key, r: r }); // only the latest result per inlay, to keep memory down
@@ -5270,7 +5368,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
         var r = decalCached(by[tf], d, regs);
         by[tf] = r.target;
         var df = Math.min(Math.max(1, d.fil || 2), S.filaments.length);
-        by[df] = by[df] || new G.Mesh(); by[df].append(r.inlay);
+        if (r.inlay.f.length) { by[df] = by[df] || new G.Mesh(); by[df].append(r.inlay); }
         d._mesh = r.inlay; dm.push({ id: d.id, mesh: r.inlay });
       } catch (e) { d._mesh = null; }
     });
@@ -6372,6 +6470,11 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       if (dk === 'z0' || dk === 'z1') { var rg = decRange(d1); if (dk === 'z0') setDecRange(d1, Math.min(v, rg[1] - 2), rg[1]); else setDecRange(d1, rg[0], Math.max(v, rg[0] + 2)); return; }
       d1[dk] = v;
       if (dk === 'around' && v) fitJarDecal(d1);
+      var holeP = function (x) { return G.HOLE_PATTERNS.indexOf(x) >= 0; };
+      if (dk === 'mode' && v === 'thru') { d1.around = false; if (d1.src === 'pattern' && !holeP(decv(d1, 'pat'))) { d1.pat = 'hexholes'; if (decv(d1, 'cell') < 3) d1.cell = 6; if (decv(d1, 'line') < 1) d1.line = 1.2; } }
+      if (dk === 'pat' && holeP(v)) { if (decv(d1, 'cell') < 3) d1.cell = 6; if (decv(d1, 'line') < 1) d1.line = 1.2; }
+      if (dk === 'pat' && !holeP(v) && d1.mode === 'thru') d1.mode = 'sunken'; // a line pattern cut through would fall apart
+      if (dk === 'around' && v && d1.mode === 'thru') d1.mode = 'sunken';
       if (dk === 'pat' && v === 'cable' && decv(d1, 'cell') < 9) d1.cell = 12; // cables need room
       if (dk === 'pat' && (v === 'knit' || v === 'ribbing') && !d1.mode0) { d1.mode0 = 1; if (d1.mode === 'flush') d1.mode = 'raised'; }
       return;
@@ -6730,11 +6833,13 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     if (!d.F) h += '<p class="warn">Not placed yet. Tap Move it, then tap a spot on the object in the 3D view.</p>';
     h += '<div class="field"><span class="lbl">Inlay</span><div class="seg" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button data-act="dsrc-text" class="' + (d.src !== 'shape' && d.src !== 'pattern' ? 'on' : '') + '">Text</button><button data-act="dsrc-shape" class="' + (d.src === 'shape' ? 'on' : '') + '">My drawing</button><button data-act="dsrc-pattern" class="' + (d.src === 'pattern' ? 'on' : '') + '">Pattern</button></div></div>';
     if (d.src === 'pattern') {
-      h += seg('dec.pat', 'Pattern', [['crisscross', 'Criss-cross'], ['squares', 'Squares'], ['waves', 'Waves'], ['stripes', 'Stripes']]) + seg('dec.pat', '', [['zigzag', 'Zigzag'], ['dots', 'Dots'], ['honeycomb', 'Honeycomb']]) + seg('dec.pat', '', [['knit', 'Knit'], ['ribbing', 'Ribbing'], ['cable', 'Cable']]);
+      h += seg('dec.pat', 'Pattern', [['crisscross', 'Criss-cross'], ['squares', 'Squares'], ['waves', 'Waves'], ['stripes', 'Stripes']]) + seg('dec.pat', '', [['zigzag', 'Zigzag'], ['dots', 'Dots'], ['honeycomb', 'Honeycomb']]) + seg('dec.pat', '', [['knit', 'Knit'], ['ribbing', 'Ribbing'], ['cable', 'Cable']]) + seg('dec.pat', 'Holes (for see-through walls)', [['hexholes', 'Hex'], ['diamonds', 'Diamond'], ['roundholes', 'Round'], ['slots', 'Slots']]);
       h += (decVertical(d) ? stepper('dec.z0', 'Bottom of the area (above the plate)', 'mm', 0.5, -50, 300, 1) + stepper('dec.z1', 'Top of the area (above the plate)', 'mm', 0.5, -50, 300, 1) +
-        (jarThreadH(tg) && decv(d, 'around') ? '<p class="note">On a jar it stops just under the threads, so the cap still screws on.</p><button class="ghost" data-act="dec-jarfit">Fit it below the threads</button>' : '') : stepper('dec.ph', 'Area height', 'mm', 2, 4, 250, 1)) + stepper('dec.cell', 'Pattern size', 'mm', 0.5, 1.5, 40, 1) + (['dots', 'knit', 'ribbing', 'cable'].indexOf(decv(d, 'pat')) >= 0 ? '' : stepper('dec.line', 'Line thickness', 'mm', 0.2, 0.4, 10, 1)) +
+        (jarThreadH(tg) && decv(d, 'around') ? '<p class="note">On a jar it stops just under the threads, so the cap still screws on.</p><button class="ghost" data-act="dec-jarfit">Fit it below the threads</button>' : '') : stepper('dec.ph', 'Area height', 'mm', 2, 4, 250, 1)) + (G.HOLE_PATTERNS.indexOf(decv(d, 'pat')) >= 0 ? stepper('dec.cell', decv(d, 'pat') === 'slots' ? 'Slot width (4\u00d7 as tall)' : 'Hole size', 'mm', 0.5, 1.5, 40, 1) + stepper('dec.line', 'Rib between holes', 'mm', 0.2, 0.4, 10, 1) +
+          '<p class="note">Only whole holes are made, centered in the area, so a solid border is left around them. Keep ribs 0.8\u20131.2 mm or wider (2+ nozzle widths) and holes 3\u20138 mm. The shapes have pointed tops, so a standing wall prints with no supports. Pick <b>Cut through</b> under Finish to open them all the way.</p>' :
+        stepper('dec.cell', 'Pattern size', 'mm', 0.5, 1.5, 40, 1) + (['dots', 'knit', 'ribbing', 'cable'].indexOf(decv(d, 'pat')) >= 0 ? '' : stepper('dec.line', 'Line thickness', 'mm', 0.2, 0.4, 10, 1))) +
         (['knit', 'ribbing', 'cable'].indexOf(decv(d, 'pat')) >= 0 ? '<p class="note">Pattern size is the width of one ' + (decv(d, 'pat') === 'cable' ? 'cable panel (10\u201316 mm looks right)' : 'stitch (4\u20137 mm looks right)') + '. Raised gives the knitted feel; turn the part slowly in 3D to see it.</p>' : '');
-      h += '<p class="note">' + (d.mode === 'sunken' || d.mode === 'raised' ? 'A texture you can feel. Keep lines at least 0.8 mm wide so they print cleanly.' : 'Flush in another color makes a colored pattern. Use Raised or Sunken for a texture you can feel.') + ' The pattern fills the inlay width by the area height.</p>';
+      if (d.mode !== 'thru') h += '<p class="note">' + (d.mode === 'sunken' || d.mode === 'raised' ? 'A texture you can feel. Keep lines at least 0.8 mm wide so they print cleanly.' : 'Flush in another color makes a colored pattern. Use Raised or Sunken for a texture you can feel.') + ' The pattern fills the inlay width by the area height.</p>';
     }
     else if (d.src !== 'shape') h += '<div class="field"><input type="text" class="txt" data-dtext="1" value="' + esc(d.text || '') + '" placeholder="Type here" aria-label="Inlay text"></div>' + fontControls('decal', d.font);
     else {
@@ -6748,8 +6853,9 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
         '<div class="field"><span class="lbl">Center on this face</span><div class="seg" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button data-act="dcenter-lr">Left\u2013right</button><button data-act="dcenter-tb">Top\u2013bottom</button><button data-act="dcenter">Both</button></div></div>');
     h += '<div class="field"><span class="lbl">Nudge 1 mm</span><div class="seg" style="grid-template-columns:repeat(4,minmax(0,1fr))"><button data-act="dn-l" aria-label="Nudge left">←</button><button data-act="dn-u" aria-label="Nudge up">↑</button><button data-act="dn-d" aria-label="Nudge down">↓</button><button data-act="dn-r" aria-label="Nudge right">→</button></div>' +
       '<p class="note">In 3D: drag the inlay to slide it, the yellow cube to resize it, and the orange ring to turn it.</p></div>';
-    h += seg('dec.mode', 'Finish', [['flush', 'Flush'], ['raised', 'Raised'], ['sunken', 'Sunken']]);
-    h += seg('dec.layers', 'Depth', [[2, '0.4 mm<br><small>2 layers</small>'], [3, '0.6 mm<br><small>3 layers</small>'], [5, '1.0 mm<br><small>5 layers</small>']]);
+    h += seg('dec.mode', 'Finish', [['flush', 'Flush'], ['raised', 'Raised'], ['sunken', 'Sunken'], ['thru', 'Cut through']]);
+    if (d.mode === 'thru') h += stepper('dec.thru', 'How deep (0 = right through the wall)', 'mm', 0.5, 0, 40, 1) + '<p class="note">Cuts holes all the way through, like a mesh or a stencil. At 0 it measures the wall under the inlay. On a box, keep it less than the space inside so it doesn\u2019t reach the far wall. The color doesn\u2019t matter: nothing fills the holes.</p>';
+    else h += seg('dec.layers', 'Depth', [[2, '0.4 mm<br><small>2 layers</small>'], [3, '0.6 mm<br><small>3 layers</small>'], [5, '1.0 mm<br><small>5 layers</small>']]);
     h += '<div class="field"><div class="row"><span class="lbl">Color (filament slot)</span><button class="linkbtn" data-act="edit-colors">Edit colors</button></div><div class="swatches">' +
       S.filaments.map(function (c, i) { var on = (d.fil || 2) === i + 1; return '<button class="sw' + (on ? ' on' : '') + '" data-fil="' + (i + 1) + '" aria-label="Filament ' + (i + 1) + '" aria-pressed="' + on + '"><span style="background:' + c + '"></span>' + (i + 1) + '</button>'; }).join('') + '</div></div>';
     h += toggle('dec.around', 'Go all the way around (round parts)');

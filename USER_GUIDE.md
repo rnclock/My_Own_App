@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.28.** Tap **?** in the app to see which version you have.
+**Version 1.29.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -274,7 +274,7 @@ There are two ways to add an inlay. Use **Surface inlay** for most things; use t
 1. Select the object, then tap **Add inlay to a surface**. The view switches to 3D.
 2. Tap the spot on the object where the inlay goes. Any face works: top, side, or a face of an imported model.
 3. In the panel, choose **Text** (type it and pick a font) or **My drawing** (pick a shape or a group from the list). The drawing moves into the inlay; Undo brings it back.
-4. Pick a **Finish**: **Flush** (level with the surface), **Raised** or **Sunken**. Pick a **Depth** of 0.4, 0.6 or 1.0 mm.
+4. Pick a **Finish**: **Flush** (level with the surface), **Raised**, **Sunken** or **Cut through** (holes right through the wall, like a stencil). Pick a **Depth** of 0.4, 0.6 or 1.0 mm.
 5. Pick its **Color (filament slot)**.
 
 **Moving and resizing it afterward**
@@ -321,6 +321,15 @@ Fonts from **On this computer** and **My fonts** are only on that device: open t
 4. **Sunken** makes a grip texture, **Raised** stands it up, and **Flush** in another color makes a colored design.
 
 Keep lines at least 0.8 mm wide. Patterns wrap around curved faces like text does.
+
+**See-through mesh walls.** To fill a wall with holes, like a honeycomb or grid:
+
+1. Make the part hollow (for example **Make it a box**), then add a **Pattern** inlay on the wall.
+2. Under **Holes (for see-through walls)**, pick **Hex**, **Diamond**, **Round** or **Slots**.
+3. Under **Finish**, pick **Cut through**. Leave **How deep** at 0 and it measures the wall and cuts just past it. On a box, keep it less than the space inside so it never reaches the far wall.
+4. Set **Hole size** and **Rib between holes**. Set the area a little smaller than the wall: only whole holes are made, centered, so a solid border is left around them.
+
+Good numbers for a 2–4 mm wall: holes 5–7 mm, ribs 1.2 mm (at least 0.8 mm), and a 3–5 mm solid border. Every hole shape has a pointed top (hexagons point up, round holes become teardrops), so standing walls print without supports. On round parts like cups and vases the holes point at the middle. **Cut through** also works with **Text** and **My drawing** for stencil cut-outs; letters like O keep their middles. For a flat panel lying on the plate, another quick way is Bambu Studio's own infill: set the panel to 0 walls and 0 top and bottom layers, and pick a honeycomb or grid infill.
 
 **Knitted looks.** **Knit** makes rows of stockinette "V" stitches, **Ribbing** makes stitch columns with grooves between (like a cuff), and **Cable** makes twisted rope cables with stitches either side. Choosing one sets the finish to **Raised**. **Pattern size** is the width of one stitch (4–7 mm) or, for **Cable**, one cable panel (10–16 mm). A raised depth of 0.6–1.0 mm, matte filament, and a light **Fuzzy skin** in Bambu Studio make it look most like yarn.
 
