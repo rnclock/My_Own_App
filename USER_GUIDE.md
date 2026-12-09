@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.29.** Tap **?** in the app to see which version you have.
+**Version 1.30.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -99,6 +99,14 @@ Type exact numbers in the panel, or drag handles in the view; both stay in step.
 | Orange ring | Turns the object, in 5° steps |
 
 The exact value shows at the bottom of the view while you drag. The arrows start just outside the object, and the handles are see-through until you use one; while you drag, only that handle shows. Set **3D handles** to **Normal**, **Small** or **Off** in the panel when nothing is selected. In 3D, **+ Box** and **+ Cylinder** add 20 mm shapes where you're looking.
+
+**Named sizes.** Give a size a name once and let parts follow it:
+
+1. Select a part and tap **= Link to a size** above a number box, like **X · width**.
+2. Type a name under **Or name this size** (for example `width`) and tap **Name it**, then **Link**. Or type a sum in **Follows**, like `width + 2*fit` or `depth / 3`; tap one of your sizes to add it.
+3. To change a size, tap **Named sizes** in the panel when nothing is selected. Every linked box updates, only in its own direction (Keep proportions doesn't apply).
+
+A linked box shows its sum in orange above it. Typing a number into it yourself unlinks it and keeps your number. Renaming a size updates every sum that uses it. Named sizes are saved with the project and with My parts. Sums can use `+ - * /`, brackets, `min`, `max`, `round`, `floor`, `ceil`, `abs` and `sqrt`.
 
 ## Lining up, repeating and measuring
 
@@ -255,15 +263,28 @@ Each outline is a cross-section of the finished part, a slice straight across it
 - **Spool swaps aren't carried over.** Colors made by pausing to change spools at a set height (like an orange beak) show in the paint color and aren't in PrintSketch's saved file. Add the pause again in Bambu Studio's preview.
 - **Cutting a painted model** with **Cut** keeps its paint. A hole shape over it loses the paint on the part that gets rebuilt. Inlays keep it.
 
+## Which printer
+
+Each project is for one printer. Tap **Printer: P2S** in the panel (or **Project → Printer**) and pick:
+
+| Printer | Plate | Colors |
+|---|---|---|
+| P2S | 256 × 256 mm, 256 mm tall | AMS with 4 slots |
+| H3C | 330 × 320 mm, 325 mm tall | 9 tools; tool 8 is for 2.85 mm TPU |
+
+The plate in 2D and 3D, the size limits, how many color slots you can add, **Check before printing** and the saved .3mf all follow the printer. Switching tells you which plates don't suit the new printer: too big, too tall, or too many colors.
+
+With the H3C picked, **Must also fit the P2S** shows the P2S plate as a dashed square and makes **Check before printing** warn about anything too big, too tall or with more than 4 colors for the P2S. Use it for things you may print on either machine.
+
 ## Colors and filaments
 
 Colors in PrintSketch are filament slots, numbered the same way as in Bambu Studio, so the AMS knows which spool goes where.
 
 1. Select an object and tap a numbered swatch under **Color (filament slot)**.
-2. Tap **Edit colors** to match each slot to the spool loaded in your AMS. **Add a slot** goes up to 8; **Remove last slot** takes one away.
+2. Tap **Edit colors** to match each slot to the spool loaded in your AMS. **Add a slot** goes up to 8 on the P2S and 9 on the H3C; **Remove last slot** takes one away.
 3. Inlays pick their own slot, so an inlay can be a different color from the surface it sits in.
 
-When you open the saved file in Bambu Studio, each part is already on its slot. Bambu Studio says the file is "not from Bambu Lab" and loads geometry and color data only; that's expected, because PrintSketch saves each part's color as paint, which Bambu keeps. Make sure Bambu has as many filaments in its list (left side) as you used, in the same order as your PrintSketch slots, and set their colors to your spools: the slot colors themselves don't carry over.
+When you open the saved file in Bambu Studio, each part is already on its slot, and the filament list has your slot colors, each set to **Bambu PLA Basic** for your printer. Change a slot to another filament (PETG, Silk, TPU) in Bambu Studio's list if you're using one.
 
 ## Inlays
 
@@ -421,7 +442,7 @@ There are two kinds of saving. A **project** is your work in progress; a **print
 
 **Moving everything to another device**
 
-1. In **Project**, tap **Back up everything**. You get one `PrintSketch-backup-date.zip` with the project on screen, all of **My projects**, **My parts**, the fonts you added, and your colors and settings.
+1. In **Project**, tap **Back up everything**. You get one `PrintSketch-backup-date.zip` with the project on screen, all of **My projects**, **My parts**, the fonts you added, your colors and settings (including lid, screw, jar, repeat, stand-up, blend and sphere settings), and each project's printer and named sizes.
 2. Copy the zip to the other device (Google Drive, email, a USB cable).
 3. There, tap **Project → Restore a backup…** and pick the zip.
 

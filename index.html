@@ -66,6 +66,22 @@ nav button.on{background:#F5A04A;color:#16181D;font-weight:600}
 .tips{margin:0;padding-left:18px;font-size:13px;color:#C9CED6;line-height:1.7}
 .field{display:flex;flex-direction:column;gap:7px}
 .lbl{font-size:14px}
+.field>.lbl{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.vlink{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:none;border:0;padding:2px 0;color:#7E8591;font-size:12px;cursor:pointer}
+.vlink.on{color:#F5A04A;font-weight:600}
+.field.bound .num{outline:1px solid #8A5A28}
+.vchips{display:flex;flex-wrap:wrap;gap:6px}
+.vchips .chip{min-height:36px;padding:4px 10px;font-size:14px}
+.vchips .chip small{color:#A7ADB7;margin-left:4px}
+.row2{display:flex;gap:6px}.row2 .txt{flex:1;min-width:0}
+.note.warn{background:none;padding:0;color:#FFB27A}
+.vrow{display:grid;grid-template-columns:1fr 120px 44px;gap:6px;align-items:center;margin-bottom:4px}
+.vrow .vuse{grid-column:1/4;color:#7E8591;font-size:11.5px;margin:-2px 0 4px 4px}
+.sq.arm{background:#5A2020;border-color:#A33}
+.pcards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 10px}
+.pcard{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-height:84px;padding:10px 12px;text-align:left}
+.pcard b{font-size:18px}.pcard small{color:#A7ADB7;font-size:12px;line-height:1.35}
+.pcard.on{border-color:#F5A04A;background:#3A2A1A}
 .row{display:flex;justify-content:space-between;align-items:center}
 .val{color:#F5A04A;font-weight:600;font-size:14px}
 .stepper{display:flex;gap:6px;align-items:stretch}
@@ -2745,19 +2761,21 @@ var G = (function () {
   /* one 3MF with several Bambu Studio plates, written the way Bambu Studio writes its own projects (tested in Bambu Studio 2.9 on a P2S):
      each object in its own file, placed by its build item, plates listed in model_settings, and basic P2S settings with the filament colors.
      plates: [{name, objects:[{name, parts:[{name, mesh, color, fil}]}]}]. Plates sit in Bambu's grid, each bed size x 1.2 apart. */
-  function threeMFPlates(projName, plates, bed, filColors) {
-    bed = bed || 256;
-    var stride = bed * 1.2, cols = Math.max(1, Math.ceil(Math.sqrt(plates.length)));
+  /* printer: { model:'Bambu Lab P2S', tag:'P2S', w, d, h } (a plain number means a square P2S plate of that size) */
+  function threeMFPlates(projName, plates, printer, filColors) {
+    var pr = typeof printer === 'object' && printer ? printer : { model: 'Bambu Lab P2S', tag: 'P2S', w: printer || 256, d: printer || 256, h: 256 };
+    var bed = pr.w, bedD = pr.d;
+    var stride = bed * 1.2, strideY = bedD * 1.2, cols = Math.max(1, Math.ceil(Math.sqrt(plates.length)));
     var NS = 'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p"';
     var hex = function (n) { var h = '0123456789abcdef', o = ''; for (var i = 0; i < n; i++) o += h[Math.floor(Math.random() * 16)]; return o; };
     var uid = function () { return hex(8) + '-' + hex(4) + '-4' + hex(3) + '-a' + hex(3) + '-' + hex(12); };
     var f4 = function (x) { return (Math.round(x * 1e4) / 1e4).toString(); };
     var files = [], top = [], items = [], rels = [], cfgObjs = [], cfgPlates = [], nextId = 1, fileNo = 1, ident = 100, maxFil = 1;
     plates.forEach(function (pl, pi) {
-      var col = pi % cols, row = Math.floor(pi / cols), ox = col * stride, oy = -row * stride;
+      var col = pi % cols, row = Math.floor(pi / cols), ox = col * stride, oy = -row * strideY;
       var pb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
       pl.objects.forEach(function (o) { o.parts.forEach(function (p) { var b = p.mesh.bounds(); for (var k = 0; k < 3; k++) { pb[k] = Math.min(pb[k], b[k]); pb[k + 3] = Math.max(pb[k + 3], b[k + 3]); } }); });
-      var sx = ox + bed / 2 - (pb[0] + pb[3]) / 2, sy = oy + bed / 2 - (pb[1] + pb[4]) / 2, sz = isFinite(pb[2]) ? -Math.min(0, pb[2]) : 0;
+      var sx = ox + bed / 2 - (pb[0] + pb[3]) / 2, sy = oy + bedD / 2 - (pb[1] + pb[4]) / 2, sz = isFinite(pb[2]) ? -Math.min(0, pb[2]) : 0;
       var inst = [];
       pl.objects.forEach(function (o) {
         var ob = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
@@ -2781,14 +2799,15 @@ var G = (function () {
       });
       cfgPlates.push('  <plate>\n    <metadata key="plater_id" value="' + (pi + 1) + '"/>\n    <metadata key="plater_name" value="' + esc(pl.name || '') + '"/>\n    <metadata key="locked" value="false"/>\n' + inst.join('\n') + '\n  </plate>');
     });
-    var cols8 = (filColors && filColors.length ? filColors : ['#F2F2F2']).slice(0, 8).map(function (c) { return String(c).toUpperCase(); });
+    var cols8 = (filColors && filColors.length ? filColors : ['#F2F2F2']).slice(0, 9).map(function (c) { return String(c).toUpperCase(); });
     while (cols8.length < maxFil) cols8.push('#F2F2F2');
     var nF = cols8.length, rep = function (v) { var a = []; for (var i = 0; i < nF; i++) a.push(v); return a; };
     var settings = { version: '02.09.02.62', from: 'project', name: 'project_settings', printer_technology: 'FFF',
-      printer_model: 'Bambu Lab P2S', printer_settings_id: 'Bambu Lab P2S 0.4 nozzle', printer_variant: '0.4',
-      print_settings_id: '0.20mm Standard @BBL P2S', default_print_profile: '0.20mm Standard @BBL P2S',
-      filament_settings_id: rep('Bambu PLA Basic @BBL P2S'), filament_type: rep('PLA'), filament_colour: cols8,
-      nozzle_diameter: ['0.4'], printable_area: ['0x0', bed + 'x0', bed + 'x' + bed, '0x' + bed], printable_height: '256', different_settings_to_system: ['', '', ''] };
+      printer_model: pr.model, printer_settings_id: pr.model + ' 0.4 nozzle', printer_variant: '0.4',
+      print_settings_id: '0.20mm Standard @BBL ' + pr.tag, default_print_profile: '0.20mm Standard @BBL ' + pr.tag,
+      filament_settings_id: rep('Bambu PLA Basic @BBL ' + pr.tag), filament_type: rep('PLA'), filament_colour: cols8,
+      nozzle_diameter: ['0.4'], printable_area: ['0x0', bed + 'x0', bed + 'x' + bedD, '0x' + bedD], printable_height: String(pr.h || 256), different_settings_to_system: [''].concat(rep(''), ['']), inherits_group: ['0.20mm Standard @BBL ' + pr.tag].concat(rep('Bambu PLA Basic @BBL ' + pr.tag), [pr.model + ' 0.4 nozzle']), // which system profile each comes from (tested: then every slot opens as PLA Basic) filament_ids: rep('GFA00'), filament_vendor: rep('Bambu Lab'),
+      filament_extruder_variant: rep('Direct Drive Standard'), filament_self_index: rep(0).map(function (x, i) { return String(i + 1); }) }; // one nozzle variant per filament, or Studio reads filaments 2+ out of range // one entry per filament between the print and printer ones, or Studio treats extra filaments as file-only presets
     var model = '<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" ' + NS + '>\n <metadata name="Application">BambuStudio-02.09.02.62</metadata>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <metadata name="Title">' + esc(projName) + '</metadata>\n <resources>\n' + top.join('\n') + '\n </resources>\n <build p:UUID="' + uid() + '">\n' + items.join('\n') + '\n </build>\n</model>\n';
     var ct = '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n <Default Extension="png" ContentType="image/png"/>\n <Default Extension="gcode" ContentType="text/x.gcode"/>\n</Types>\n';
     var rel0 = '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n</Relationships>\n';
@@ -3006,11 +3025,12 @@ function Viewer(canvas) {
   this._controls();
 }
 Viewer.prototype._buf = function (data) { var gl = this.gl, b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };
-Viewer.prototype.setBed = function (size) {
+Viewer.prototype.setBed = function (size, depth) {
   if (!this.gl) return;
-  // a wireframe of a 256 mm build plate: grid inside the printable square, the plate edge with rounded corners,
+  // a wireframe of the build plate (size x depth mm): grid inside the printable area, the plate edge with rounded corners,
   // the handle tab at the back, the label strip at the front and the X/Y axes at the front-left corner
-  var h = size / 2, self = this, z = 0, sets = {};
+  depth = depth || size;
+  var h = size / 2, hd = depth / 2, self = this, z = 0, sets = {};
   var add = function (k, a, b) { (sets[k] = sets[k] || []).push(a[0], a[1], z, b[0], b[1], z); };
   var poly = function (k, pts, closed) { for (var i = 0; i < pts.length - (closed ? 0 : 1); i++) add(k, pts[i], pts[(i + 1) % pts.length]); };
   var rrect = function (x0, y0, x1, y1, r, n) {
@@ -3018,32 +3038,29 @@ Viewer.prototype.setBed = function (size) {
     c.forEach(function (q) { for (var i = 0; i <= n; i++) { var t = q[2] + (Math.PI / 2) * i / n; o.push([q[0] + r * Math.cos(t), q[1] + r * Math.sin(t)]); } });
     return o;
   };
-  for (var g = -h + 10; g < h; g += 10) {
-    var k = Math.abs(Math.round(g)) % 50 === 0 ? 'major' : 'minor';
-    add(k, [g, -h], [g, h]); add(k, [-h, g], [h, g]);
-  }
-  poly('edge', rrect(-h, -h, h, h, 3, 4), true);                       // printable area
-  var e = 6, plate = rrect(-h - e, -h - e, h + e, h + e, 12, 6);       // the plate itself
+  for (var g = -h + 10; g < h; g += 10) { var k = Math.abs(Math.round(g)) % 50 === 0 ? 'major' : 'minor'; add(k, [g, -hd], [g, hd]); }
+  for (g = -hd + 10; g < hd; g += 10) { k = Math.abs(Math.round(g)) % 50 === 0 ? 'major' : 'minor'; add(k, [-h, g], [h, g]); }
+  poly('edge', rrect(-h, -hd, h, hd, 3, 4), true);                     // printable area
+  var e = 6, plate = rrect(-h - e, -hd - e, h + e, hd + e, 12, 6);     // the plate itself
   // handle tab at the back, centred
-  var tw = 34, tabY = h + e, tab = [[-tw - 8, tabY], [-tw, tabY + 7], [tw, tabY + 7], [tw + 8, tabY]];
-  var cut = []; plate.forEach(function (p, i) { cut.push(p); });
+  var tw = 34, tabY = hd + e, tab = [[-tw - 8, tabY], [-tw, tabY + 7], [tw, tabY + 7], [tw + 8, tabY]];
   poly('edge', plate, true);
   poly('edge', tab, false);
   add('minor', [-tw + 6, tabY + 3.5], [tw - 6, tabY + 3.5]);
   // label strip along the front edge
-  var ly = -h - e, ls = [[-h + 40, ly], [-h + 46, ly - 8], [h - 46, ly - 8], [h - 40, ly]];
+  var ly = -hd - e, ls = [[-h + 40, ly], [-h + 46, ly - 8], [h - 46, ly - 8], [h - 40, ly]];
   poly('edge', ls, false);
   for (var t = -h + 60; t < h - 50; t += 34) add('minor', [t, ly - 1.5], [t, ly - 6.5]);
   // axes at the front-left corner
-  add('x', [-h, -h], [-h + 30, -h]); add('x', [-h + 30, -h], [-h + 26, -h + 2]); add('x', [-h + 30, -h], [-h + 26, -h - 2]);
-  add('y', [-h, -h], [-h, -h + 30]); add('y', [-h, -h + 30], [-h + 2, -h + 26]); add('y', [-h, -h + 30], [-h - 2, -h + 26]);
+  add('x', [-h, -hd], [-h + 30, -hd]); add('x', [-h + 30, -hd], [-h + 26, -hd + 2]); add('x', [-h + 30, -hd], [-h + 26, -hd - 2]);
+  add('y', [-h, -hd], [-h, -hd + 30]); add('y', [-h, -hd + 30], [-h + 2, -hd + 26]); add('y', [-h, -hd + 30], [-h - 2, -hd + 26]);
   var cols = { minor: [0.20, 0.23, 0.28], major: [0.28, 0.32, 0.39], edge: [0.52, 0.57, 0.65], x: [0.86, 0.30, 0.30], y: [0.35, 0.78, 0.42] };
   this.bedLines = Object.keys(sets).map(function (k) {
     var pts = sets[k], nrm = []; for (var i = 0; i < pts.length; i += 3) nrm.push(0, 0, 1);
     return { p: self._buf(new Float32Array(pts)), n: self._buf(new Float32Array(nrm)), count: pts.length / 3, col: cols[k] };
   });
   this.lines = this.bedLines[0];
-  this.bedSize = size;
+  this.bedSize = size; this.bedDepth = depth;
 };
 function hexToRgb(h) { h = h.replace('#', ''); return [parseInt(h.substr(0, 2), 16) / 255, parseInt(h.substr(2, 2), 16) / 255, parseInt(h.substr(4, 2), 16) / 255]; }
 /* items: [{mesh, color:'#hex', xf: optional fn(x,y,z)->[x,y,z]}]; offset: [dx,dy] to place on bed */
@@ -3297,25 +3314,31 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
 (function () {
   'use strict';
   var $ = function (s, r) { return (r || document).querySelector(s); };
-  var LAYER = 0.2, BED = 256;
+  var LAYER = 0.2;
+  /* the printers PrintSketch knows: plate size, how many filament slots, and the names Bambu Studio uses for them */
+  var PRINTERS = {
+    p2s: { id: 'p2s', name: 'P2S', model: 'Bambu Lab P2S', tag: 'P2S', w: 256, d: 256, h: 256, slots: 8, ams: 4 },
+    h3c: { id: 'h3c', name: 'H3C', model: 'Bambu Lab H3C', tag: 'H3C', w: 330, d: 320, h: 325, slots: 9, ams: 9 }
+  };
+  function PR() { return PRINTERS[S.printer] || PRINTERS.p2s; }
 
   /* ---------------- state ---------------- */
   var S = {
     tiltStep: 15, handles: 'normal', seam: { w: 1, d: 1, top: true }, hollowSep: false, knitTex: { type: 'knit', cell: 5, depth: 0.8 },
-    plates: [{ id: 1, name: 'Main plate' }], plate: 1, multi: [], multiMode: false, groupNames: {}, tab: 'draw', view3d: false, tool: 'pen', fingerDraw: false, T: 4, lock: true, wall: 2, floorT: 2, openLine: false, lineW: 1.2, stand: { t: 5, taper: 100 }, loft: { hollow: false, wall: 2, floor: 2, dir: 'up' }, lastSave: {}, sphere: { d: 40, hollow: false, wall: 2, flat: 1 }, snap: true, rep: { mode: 'row', n: 4, dx: 15, dy: 15, cols: 3, rows: 2, ang: 360 }, spinAxis: 'left', jar: { d: 50, H: 60, wall: 2.4, pitch: 3, clr: 0.4 }, screw: { M: 3, head: 'csk', nut: false, dir: 'down' }, lid: { T: 2, lipH: 4, clr: 0.2, click: false }, fil: 1,
+    plates: [{ id: 1, name: 'Main plate' }], plate: 1, vars: [], printer: 'p2s', fitBoth: false, multi: [], multiMode: false, groupNames: {}, tab: 'draw', view3d: false, tool: 'pen', fingerDraw: false, T: 4, lock: true, wall: 2, floorT: 2, openLine: false, lineW: 1.2, stand: { t: 5, taper: 100 }, loft: { hollow: false, wall: 2, floor: 2, dir: 'up' }, lastSave: {}, sphere: { d: 40, hollow: false, wall: 2, flat: 1 }, snap: true, rep: { mode: 'row', n: 4, dx: 15, dy: 15, cols: 3, rows: 2, ang: 360 }, spinAxis: 'left', jar: { d: 50, H: 60, wall: 2.4, pitch: 3, clr: 0.4 }, screw: { M: 3, head: 'csk', nut: false, dir: 'down' }, lid: { T: 2, lipH: 4, clr: 0.2, click: false }, fil: 1,
     filaments: ['#F5A04A', '#EDEDED', '#2B2B2B', '#3B7DD8'],
     shapes: [], sel: null, nextId: 1,
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.29';
+  var VERSION = '1.30';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
   }
   function applySaved(d) {
     try {
-      if (d) { S.shapes = (d.shapes || []).map(function (x) { if (x.h == null) x.h = d.T || 4; if (x.z == null) x.z = 0; if (x.through == null) x.through = true; return x; }); S.nextId = d.nextId || 1; S.T = d.T || 4; Object.assign(S.inlay, d.inlay || {}); Object.assign(S.hinge, d.hinge || {}); S.fingerDraw = !!d.fingerDraw; if (d.snap === false) S.snap = false; if (d.handles) S.handles = d.handles; if (d.openLine) S.openLine = true; if (d.lineW) S.lineW = d.lineW; ['lid', 'screw', 'jar', 'rep', 'stand', 'loft'].forEach(function (k) { if (d[k]) Object.assign(S[k], d[k]); }); S.hinge.angle = 0; if (S.tab === 'hinge') S.tab = 'draw'; if (d.lock != null) S.lock = d.lock; if (d.wall) S.wall = d.wall; if (d.floorT) S.floorT = d.floorT; if (d.projectName) S.projectName = d.projectName; if (Array.isArray(d.filaments) && d.filaments.length) S.filaments = d.filaments; if (d.fil) S.fil = d.fil; if (Array.isArray(d.plates) && d.plates.length) { S.plates = d.plates; S.plate = d.plate || d.plates[0].id; } if (d.groupNames) S.groupNames = d.groupNames; }
+      if (d) { S.shapes = (d.shapes || []).map(function (x) { if (x.h == null) x.h = d.T || 4; if (x.z == null) x.z = 0; if (x.through == null) x.through = true; return x; }); S.nextId = d.nextId || 1; S.T = d.T || 4; Object.assign(S.inlay, d.inlay || {}); Object.assign(S.hinge, d.hinge || {}); S.fingerDraw = !!d.fingerDraw; if (d.snap === false) S.snap = false; if (d.handles) S.handles = d.handles; if (d.openLine) S.openLine = true; if (d.lineW) S.lineW = d.lineW; ['lid', 'screw', 'jar', 'rep', 'stand', 'loft'].forEach(function (k) { if (d[k]) Object.assign(S[k], d[k]); }); S.hinge.angle = 0; if (S.tab === 'hinge') S.tab = 'draw'; if (d.lock != null) S.lock = d.lock; if (d.wall) S.wall = d.wall; if (d.floorT) S.floorT = d.floorT; if (d.projectName) S.projectName = d.projectName; if (Array.isArray(d.filaments) && d.filaments.length) S.filaments = d.filaments; if (d.fil) S.fil = d.fil; if (Array.isArray(d.plates) && d.plates.length) { S.plates = d.plates; S.plate = d.plate || d.plates[0].id; } if (d.groupNames) S.groupNames = d.groupNames; if (Array.isArray(d.vars)) S.vars = d.vars; if (PRINTERS[d.printer]) S.printer = d.printer; S.fitBoth = !!d.fitBoth; }
     } catch (e) { }
   }
   var saveTimer = null, storeWarned = false;
@@ -3340,7 +3363,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function writeStore() {
     saveTimer = null;
     var data, stamp = Date.now();
-    try { data = JSON.stringify({ shapes: '@@SHAPES@@', nextId: S.nextId, T: S.T, inlay: S.inlay, hinge: S.hinge, fingerDraw: S.fingerDraw, lock: S.lock, wall: S.wall, floorT: S.floorT, projectName: S.projectName, filaments: S.filaments, fil: S.fil, plates: S.plates, plate: S.plate, groupNames: S.groupNames, snap: S.snap, handles: S.handles, openLine: S.openLine, lineW: S.lineW, stand: S.stand, loft: S.loft, lid: S.lid, screw: S.screw, jar: S.jar, rep: S.rep }).replace('"@@SHAPES@@"', shapesJson()); } catch (e) { return; }
+    try { data = JSON.stringify({ shapes: '@@SHAPES@@', nextId: S.nextId, T: S.T, inlay: S.inlay, hinge: S.hinge, fingerDraw: S.fingerDraw, lock: S.lock, wall: S.wall, floorT: S.floorT, projectName: S.projectName, filaments: S.filaments, fil: S.fil, plates: S.plates, plate: S.plate, groupNames: S.groupNames, vars: S.vars, printer: S.printer, fitBoth: S.fitBoth, snap: S.snap, handles: S.handles, openLine: S.openLine, lineW: S.lineW, stand: S.stand, loft: S.loft, lid: S.lid, screw: S.screw, jar: S.jar, rep: S.rep }).replace('"@@SHAPES@@"', shapesJson()); } catch (e) { return; }
     try {
       if (data.length > 4.5e6) throw new Error('too big for the quick store');
       localStorage.setItem('printsketch-v1', data); localStorage.removeItem('printsketch-big'); storeWarned = false;
@@ -3371,7 +3394,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
   function cleanShape(s) { var o = {}; for (var k in s) if (k !== '_c' && k !== '_mesh' && Object.prototype.hasOwnProperty.call(s, k)) o[k] = s[k]; o.z = s.z || 0; o.through = s.through !== false; o.fil = s.fil || 1; return o; }
   var redoStack = [];
-  function snapshot() { undoStack.push(S.shapes.map(cleanShape)); if (undoStack.length > 60) undoStack.shift(); redoStack = []; }
+  var snapLock = false;
+  function snapshot() { if (snapLock) return; undoStack.push(S.shapes.map(cleanShape)); if (undoStack.length > 60) undoStack.shift(); redoStack = []; }
   function undo() {
     if (!undoStack.length) return toast('Nothing to undo');
     redoStack.push(S.shapes.map(cleanShape));
@@ -3597,9 +3621,10 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       var sy = Math.round(toS(0, y)[1]) + 0.5; ctx.strokeStyle = (Math.round(y) % 50 === 0) ? '#D3CCBE' : '#E6E1D7';
       ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(w, sy); ctx.stroke();
     }
-    var p0 = toS(-BED / 2, BED / 2), p1 = toS(BED / 2, -BED / 2);
+    var pr = PR(), p0 = toS(-pr.w / 2, pr.d / 2), p1 = toS(pr.w / 2, -pr.d / 2);
     ctx.strokeStyle = '#B9B1A1'; ctx.setLineDash([8, 6]); ctx.strokeRect(p0[0], p0[1], p1[0] - p0[0], p1[1] - p0[1]); ctx.setLineDash([]);
-    ctx.fillStyle = '#8C8577'; ctx.font = '12px Inter, system-ui, sans-serif'; ctx.fillText('Build plate 256 × 256 mm', p0[0] + 6, p0[1] + 16);
+    ctx.fillStyle = '#8C8577'; ctx.font = '12px Inter, system-ui, sans-serif'; ctx.fillText(pr.name + ' build plate ' + pr.w + ' × ' + pr.d + ' mm', p0[0] + 6, p0[1] + 16);
+    if (S.fitBoth && S.printer !== 'p2s') { var q0 = toS(-128, 128), q1 = toS(128, -128); ctx.strokeStyle = '#C9A27A'; ctx.setLineDash([3, 5]); ctx.strokeRect(q0[0], q0[1], q1[0] - q0[0], q1[1] - q0[1]); ctx.setLineDash([]); ctx.fillStyle = '#A07A50'; ctx.fillText('P2S 256 × 256', q0[0] + 6, q1[1] - 6); }
     // scale bar
     var mm = V2.s * 10 < 25 ? 50 : 10, L = mm * V2.s;
     ctx.fillStyle = '#16181D'; ctx.fillRect(16, h - 30, L, 4); ctx.font = '600 12px Inter, system-ui, sans-serif'; ctx.fillText(mm + ' mm', 16, h - 38);
@@ -4454,6 +4479,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
 
   /* ---------------- 3D ---------------- */
   var viewer = new Viewer($('#c3'));
+  viewer.setBed(PR().w, PR().d);
   var hingeCache = null;
   function hingeOpts() {
     var H = S.hinge;
@@ -5973,7 +5999,6 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     return best ? [best.cx, best.cy] : [b.cx - S.rep.dx, b.cy];
   }
   /* ---------------- print check ---------------- */
-  var BED = 256;
   function downFaces(m, minZ) { // faces that point down more than 45° and are not on the plate
     var v = m.v, f = m.f, out = new G.Mesh(), area = 0;
     for (var q = 0; q < f.length; q += 3) {
@@ -6009,10 +6034,16 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     });
     if (all) {
       var w = all[3] - all[0], d = all[4] - all[1], h = all[5] - all[2];
-      if (w > BED || d > BED) issues.push('Everything together is ' + fmt(w) + ' × ' + fmt(d) + ' mm, bigger than the P2S plate (' + BED + ' × ' + BED + ' mm). Split it with <b>Cut</b>, or move parts to another plate.');
-      else good.push('Fits on the plate: ' + fmt(w) + ' × ' + fmt(d) + ' mm.');
-      if (all[5] > BED) issues.push('It is ' + fmt(all[5]) + ' mm tall; the P2S prints up to ' + BED + ' mm.');
+      var pr = PR(), fits = fitsOn(pr, w, d), p2 = PRINTERS.p2s;
+      if (!fits) issues.push('Everything together is ' + fmt(w) + ' × ' + fmt(d) + ' mm, bigger than the ' + pr.name + ' plate (' + pr.w + ' × ' + pr.d + ' mm). Split it with <b>Cut</b>, or move parts to another plate.');
+      else if (S.fitBoth && pr.id !== 'p2s' && !fitsOn(p2, w, d)) issues.push('Fits the ' + pr.name + ', but at ' + fmt(w) + ' × ' + fmt(d) + ' mm it is too big for the P2S (256 × 256 mm), and you asked for things that fit both.');
+      else good.push('Fits on the ' + pr.name + ' plate: ' + fmt(w) + ' × ' + fmt(d) + ' mm.');
+      if (all[5] > pr.h) issues.push('It is ' + fmt(all[5]) + ' mm tall; the ' + pr.name + ' prints up to ' + pr.h + ' mm.');
+      else if (S.fitBoth && pr.id !== 'p2s' && all[5] > p2.h) issues.push('At ' + fmt(all[5]) + ' mm tall it is too tall for the P2S (256 mm).');
       else good.push('Height ' + fmt(all[5]) + ' mm is fine.');
+      var nc = platesColors(S.plate).length;
+      if (nc > pr.ams) issues.push('This plate uses ' + nc + ' colors; the ' + pr.name + (pr.id === 'p2s' ? '\u2019s AMS holds 4. Merge some colors, put parts on another plate, or add a second AMS.' : ' holds ' + pr.ams + '.'));
+      else if (S.fitBoth && pr.id !== 'p2s' && nc > 4) issues.push('This plate uses ' + nc + ' colors; fine on the ' + pr.name + ', but the P2S\u2019s AMS holds 4.');
     }
     thin.filter(function (v, i, a) { return a.indexOf(v) === i; }).forEach(function (nm) { issues.push('<b>' + esc(nm) + '</b> has spots thinner than 0.8 mm (two lines of the 0.4 mm nozzle). They may print broken or not at all.'); });
     if (over > 4) issues.push('About ' + fmt(over / 100, 1) + ' cm² faces down at more than 45° (shown in red). Turn on supports in Bambu Studio, or turn the part so those faces point up.');
@@ -6075,13 +6106,13 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     $('#lbYes').onclick = function () {
       var name = $('#lbn').value.trim() || nm, lib = libLoad();
       var gnames = {}; shapes.forEach(function (x) { if (x.grp && S.groupNames[x.grp]) gnames[x.grp] = S.groupNames[x.grp]; });
-      lib.unshift({ name: name, date: Date.now(), shapes: shapes, groupNames: gnames, count: shapes.filter(function (x) { return x.kind !== 'decal' && x.kind !== 'conn'; }).length });
+      lib.unshift({ name: name, date: Date.now(), shapes: shapes, groupNames: gnames, vars: varsUsedBy(shapes), count: shapes.filter(function (x) { return x.kind !== 'decal' && x.kind !== 'conn'; }).length });
       m.classList.remove('show');
       if (libStore(lib)) toast('Saved "' + name + '" to My parts.');
     };
   }
   function insertFromLibrary(item, opt) {
-    opt = opt || {};
+    opt = opt || {}; addMissingVars(item.vars);
     var map = {}, gmap = {}, c = viewCenter(), solids = item.shapes.filter(function (x) { return x.kind !== 'decal' && x.kind !== 'conn'; });
     var bx = G.bbox(solids.map(function (x) { return x.kind === 'mesh' ? (x.sil && x.sil[0] ? x.sil[0].outer : [[0, 0]]) : x.raw; }).filter(function (r) { return r && r.length; }));
     var dx = isFinite(bx.cx) ? c[0] - bx.cx : 0, dy = isFinite(bx.cy) ? c[1] - bx.cy : 0;
@@ -6115,7 +6146,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function bundleItem() {
     var shapes = selBundle(); if (!shapes.length) return null;
     var gnames = {}; shapes.forEach(function (x) { if (x.grp && S.groupNames[x.grp]) gnames[x.grp] = S.groupNames[x.grp]; });
-    return { name: (shapes.filter(function (x) { return x.name; })[0] || {}).name || 'Part', shapes: JSON.parse(JSON.stringify(shapes)), groupNames: gnames };
+    return { name: (shapes.filter(function (x) { return x.name; })[0] || {}).name || 'Part', shapes: JSON.parse(JSON.stringify(shapes)), groupNames: gnames, vars: varsUsedBy(shapes) };
   }
   function copySel() { var it = bundleItem(); if (!it) return toast('Select something to copy.'); clip = it; pasteN = 0; toast('Copied. Ctrl+V pastes a copy.'); }
   function pasteClip() { if (!clip) return toast('Nothing copied yet. Select something and press Ctrl+C.'); pasteN++; insertFromLibrary(clip, { beside: pasteN, copy: true, quiet: true }); toast('Pasted a copy.'); }
@@ -6167,6 +6198,195 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     function read() {
       var g = function (id, lo, hi, def) { var el = $('#' + id); if (!el) return def; var v = +el.value; return isFinite(v) && v > 0 ? Math.max(lo, Math.min(hi, v)) : def; };
       P.d = g('spD', 2, 250, 40); P.wall = g('spW', 0.8, P.d / 2 - 0.5, P.wall); P.flat = Math.max(0, Math.min(P.d * 0.3, +($('#spF') || {}).value || 0));
+    }
+    draw(); m.classList.add('show');
+  }
+  /* ---------------- which printer ---------------- */
+  function fitsOn(pr, w, d) { return w <= pr.w + 1e-6 && d <= pr.d + 1e-6; }
+  /* the filament slots the things on a plate use */
+  function platesColors(pid) {
+    var used = {};
+    S.shapes.forEach(function (x) {
+      if ((x.plate || 1) !== pid || x.role === 'hole' || x.kind === 'conn') return;
+      used[x.kind === 'decal' ? Math.min(Math.max(1, x.fil || 2), S.filaments.length) : filOf(x)] = 1;
+      (x.pieces || []).forEach(function (pc) { if (pc.fil) used[pc.fil] = 1; });
+      var fc = x.mesh && x.mesh.fc; if (fc) for (var i = 0; i < fc.length; i++) if (fc[i]) used[fc[i]] = 1;
+    });
+    return Object.keys(used).map(Number);
+  }
+  /* what won't fit on a printer: [{plate name, why}] from the outlines and heights of what's on each plate */
+  function printerProblems(pr) {
+    var out = [];
+    S.plates.forEach(function (pl) {
+      var b = null, top = 0;
+      S.shapes.forEach(function (x) {
+        if ((x.plate || 1) !== pl.id || x.role === 'hole' || x.kind === 'decal' || x.kind === 'conn') return;
+        var q; try { q = shapeBox(x); } catch (e) { return; }
+        if (!q || !isFinite(q.minX)) return;
+        b = b ? { minX: Math.min(b.minX, q.minX), minY: Math.min(b.minY, q.minY), maxX: Math.max(b.maxX, q.maxX), maxY: Math.max(b.maxY, q.maxY) } : q;
+        top = Math.max(top, (x.z || 0) + (x.h || 0));
+      });
+      if (!b) return;
+      var w = b.maxX - b.minX, d = b.maxY - b.minY, nc = platesColors(pl.id).length, why = [];
+      if (!fitsOn(pr, w, d)) why.push(fmt(w) + ' × ' + fmt(d) + ' mm is bigger than its ' + pr.w + ' × ' + pr.d + ' mm plate');
+      if (top > pr.h) why.push(fmt(top) + ' mm is taller than its ' + pr.h + ' mm');
+      if (nc > pr.ams) why.push(nc + ' colors, and it holds ' + pr.ams);
+      if (why.length) out.push({ name: pl.name, why: why });
+    });
+    return out;
+  }
+  function applyPrinter() { viewer.setBed(PR().w, PR().d); render2d(); update3dIfNeeded(); }
+  function printerDialog() {
+    var m = $('#modal');
+    function draw() {
+      var card = function (pr) { var on = S.printer === pr.id; return '<button class="ghost pcard' + (on ? ' on' : '') + '" data-pick="' + pr.id + '" aria-pressed="' + on + '"><b>' + pr.name + '</b><small>' + pr.w + ' × ' + pr.d + ' × ' + pr.h + ' mm<br>' + (pr.id === 'h3c' ? '9 tools (tool 8 is for 2.85 mm TPU)' : 'AMS with 4 slots') + '</small></button>'; };
+      m.innerHTML = '<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="prt"><h2 id="prt">Printer</h2>' +
+        '<p class="note">Which printer this project is for. It sets the plate size, how many colors fit on a plate, and how saved .3mf files open in Bambu Studio. It is saved with the project.</p>' +
+        '<div class="pcards">' + card(PRINTERS.p2s) + card(PRINTERS.h3c) + '</div>' +
+        (S.printer !== 'p2s' ? '<label class="toggle"><span>Must also fit the P2S</span><input type="checkbox" id="prBoth"' + (S.fitBoth ? ' checked' : '') + '></label><p class="note">Shows the P2S plate as a dashed square and warns in <b>Check for printing</b> when anything is too big, too tall or has more than 4 colors for the P2S.</p>' : '') +
+        '<div class="btns"><button class="primary" id="prOk">Done</button></div></div>';
+      m.querySelectorAll('[data-pick]').forEach(function (b) { b.onclick = function () {
+        var id = b.getAttribute('data-pick'); if (id === S.printer) return;
+        S.printer = id; if (id === 'p2s') S.fitBoth = false; persist(); applyPrinter(); draw();
+        var bad = printerProblems(PR());
+        if (bad.length) toast('Not everything suits the ' + PR().name + ': ' + bad.map(function (x) { return x.name + ' (' + x.why.join('; ') + ')'; }).join(' · ') + '. Move parts to another plate, cut them, or merge colors.', 9000);
+        else toast('Set for the ' + PR().name + '. Everything fits.');
+      }; });
+      var bt = $('#prBoth'); if (bt) bt.onchange = function () { S.fitBoth = bt.checked; persist(); render2d(); if (bt.checked) { var bad = printerProblems(PRINTERS.p2s); if (bad.length) toast('Too big or too colorful for the P2S: ' + bad.map(function (x) { return x.name + ' (' + x.why.join('; ') + ')'; }).join(' · '), 9000); } };
+      $('#prOk').onclick = function () { m.classList.remove('show'); renderPanel(); };
+    }
+    draw(); m.classList.add('show');
+  }
+  /* ---------------- named sizes (variables) ----------------
+     A size gets a name once (width = 80) and any number box of an object can follow it, or a little sum of
+     sizes (width - 2*wall). Change the size and every object that follows it is rebuilt. */
+  var BIND_PRE = ['sel.', 'shp.', 'dec.', 'cn.', 'scr.'], VAR_FN = { min: Math.min, max: Math.max, round: Math.round, floor: Math.floor, ceil: Math.ceil, abs: Math.abs, sqrt: Math.sqrt };
+  var VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  function bindable(p) { return BIND_PRE.some(function (pre) { return p.indexOf(pre) === 0; }) && !!shapeById(S.sel); }
+  function boundOf(p) { var s = shapeById(S.sel); return s && s.bind && s.bind[p] || null; }
+  function unbind(p) { var s = shapeById(S.sel); if (s && s.bind && s.bind[p]) { delete s.bind[p]; if (!Object.keys(s.bind).length) delete s.bind; } }
+  function varMap() { var o = {}; S.vars.forEach(function (v) { o[v.name] = +v.v; }); return o; }
+  function evalExpr(src, vars) {
+    var toks = String(src).match(/\d+\.?\d*|\.\d+|[A-Za-z_][A-Za-z0-9_]*|[-+*\/(),]|\S/g) || [], i = 0;
+    var peek = function () { return toks[i]; }, take = function (t) { if (toks[i] !== t) throw new Error(t ? 'Expected ' + t : 'Unfinished'); i++; };
+    function expr() { var v = term(); while (peek() === '+' || peek() === '-') { var o = toks[i++], r = term(); v = o === '+' ? v + r : v - r; } return v; }
+    function term() { var v = fac(); while (peek() === '*' || peek() === '/') { var o = toks[i++], r = fac(); if (o === '/' && r === 0) throw new Error('Divides by zero'); v = o === '*' ? v * r : v / r; } return v; }
+    function fac() {
+      var t = toks[i++];
+      if (t == null) throw new Error('Unfinished');
+      if (t === '-') return -fac(); if (t === '+') return fac();
+      if (t === '(') { var v = expr(); take(')'); return v; }
+      if (/^[\d.]/.test(t)) return +t;
+      if (VAR_NAME.test(t)) {
+        if (peek() === '(' && VAR_FN[t]) { i++; var a = [expr()]; while (peek() === ',') { i++; a.push(expr()); } take(')'); return VAR_FN[t].apply(null, a); }
+        if (t === 'pi') return Math.PI;
+        if (vars[t] == null) throw new Error('No size named ' + t);
+        return vars[t];
+      }
+      throw new Error('Can’t use ' + t);
+    }
+    var v = expr(); if (i < toks.length) throw new Error('Can’t use ' + toks[i]);
+    if (!isFinite(v)) throw new Error('Not a number');
+    return v;
+  }
+  function varError(e) { try { evalExpr(e, varMap()); return ''; } catch (err) { return err.message; } }
+  function prettyExpr(e) { return String(e).replace(/\s+/g, '').replace(/([+\-])/g, ' $1 ').replace(/\*/g, '×').replace(/^ - /, '-'); }
+  function namesIn(e) { return (String(e).match(/[A-Za-z_][A-Za-z0-9_]*/g) || []).filter(function (n) { return !VAR_FN[n] && n !== 'pi'; }); }
+  function varsUsedBy(shapes) {
+    var used = {}; shapes.forEach(function (x) { if (x.bind) Object.keys(x.bind).forEach(function (k) { namesIn(x.bind[k].e).forEach(function (n) { used[n] = 1; }); }); });
+    return S.vars.filter(function (v) { return used[v.name]; }).map(function (v) { return { name: v.name, v: v.v }; });
+  }
+  function addMissingVars(list) {
+    if (!Array.isArray(list)) return;
+    list.forEach(function (v) { if (v && VAR_NAME.test(v.name) && !S.vars.some(function (w) { return w.name === v.name; })) S.vars.push({ name: v.name, v: +v.v || 0 }); });
+  }
+  function varUses(name) { var n = 0; S.shapes.forEach(function (x) { if (x.bind) Object.keys(x.bind).forEach(function (k) { if (namesIn(x.bind[k].e).indexOf(name) >= 0) n++; }); }); return n; }
+  /* set every linked number box to what its sum works out to now; returns how many links couldn't be worked out */
+  function applyVars() {
+    var vm = varMap(), keep = S.sel, lock = S.lock, any = false, bad = 0;
+    snapshot(); snapLock = true; S.lock = false; // each linked box sets only its own size
+    try {
+      S.shapes.slice().forEach(function (x) {
+        if (!x.bind || !shapeById(x.id)) return;
+        S.sel = x.id;
+        Object.keys(x.bind).forEach(function (p) {
+          var b = x.bind[p], v;
+          try { v = evalExpr(b.e, vm); } catch (err) { bad++; return; }
+          if (b.min != null && isFinite(b.min)) v = Math.max(b.min, v); if (b.max != null && isFinite(b.max)) v = Math.min(b.max, v);
+          if (Math.abs(v - +getPath(p)) < 1e-6) return;
+          setPath(p, v); any = true;
+          if (p.indexOf('cn.') === 0) { var cg = connGeom(x); if (cg.move) moveObj(shapeById(x.b), cg.move); }
+        });
+      });
+    } finally { snapLock = false; S.lock = lock; S.sel = shapeById(keep) ? keep : null; }
+    if (any) changed(true); else { persist(); renderPanel(); }
+    return bad;
+  }
+  function varLinkDialog(path, label, lo, hi, unit) {
+    var m = $('#modal'), cur = +getPath(path), bd = boundOf(path), f = bd ? bd.e : '', made = '';
+    function draw() {
+      var chips = S.vars.map(function (v) { return '<button class="ghost chip" data-vins="' + esc(v.name) + '">' + esc(v.name) + ' <small>' + fmt(v.v, 2) + '</small></button>'; }).join('');
+      m.innerHTML = '<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="vlt"><h2 id="vlt">Link to a size</h2>' +
+        '<p class="note"><b>' + esc(label) + '</b> is ' + fmt(cur, 2) + ' ' + unit + ' now. Link it to a named size, or a little sum like <b>width - 2*wall</b>, and it follows whenever that size changes.</p>' +
+        (S.vars.length ? '<div class="field"><span class="lbl">Your sizes (tap to use)</span><div class="vchips">' + chips + '</div></div>' : '<p class="note">You have no named sizes yet. Give this one a name below to start.</p>') +
+        '<div class="field"><label class="lbl" for="vlf">Follows</label><input type="text" id="vlf" class="txt" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. width - 2*wall" value="' + esc(f) + '"><p class="note" id="vlp"></p></div>' +
+        '<div class="field"><label class="lbl" for="vln">Or name this size (' + fmt(cur, 2) + ' ' + unit + ')</label><div class="row2"><input type="text" id="vln" class="txt" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. width"><button class="ghost" id="vlNew">Name it</button></div></div>' +
+        '<div class="btns">' + (bd ? '<button class="ghost" id="vlUn">Unlink</button>' : '') + '<button class="ghost" id="vlEd">Edit sizes</button><button class="ghost" id="vlNo">Cancel</button><button class="primary" id="vlYes">Link</button></div></div>';
+      var inp = $('#vlf');
+      var prev = function () { var e = inp.value.trim(), o = $('#vlp'); if (!e) { o.textContent = ''; return; } try { var v = evalExpr(e, varMap()); o.textContent = '= ' + fmt(v, 2) + ' ' + unit + (v < lo || v > hi ? ' (kept between ' + lo + ' and ' + hi + ')' : ''); o.className = 'note'; } catch (err) { o.textContent = err.message; o.className = 'note warn'; } };
+      inp.oninput = prev; prev();
+      m.querySelectorAll('[data-vins]').forEach(function (b) { b.onclick = function () { var n = b.getAttribute('data-vins'), t = inp.value.trim(); inp.value = t && /[-+*\/(,]$/.test(t) ? t + ' ' + n : (t ? t + ' + ' + n : n); prev(); }; });
+      $('#vlNew').onclick = function () {
+        var n = $('#vln').value.trim();
+        if (!VAR_NAME.test(n) || VAR_FN[n] || n === 'pi') { toast('Use letters, numbers and _ only, starting with a letter (like width or lid_gap).', 5000); return; }
+        if (S.vars.some(function (v) { return v.name === n; })) { toast('There is already a size called ' + n + '. Tap it above to use it.'); return; }
+        S.vars.push({ name: n, v: Math.round(cur * 1000) / 1000 }); f = n; made = n; persist(); draw();
+      };
+      $('#vlNo').onclick = function () { m.classList.remove('show'); };
+      $('#vlEd').onclick = function () { m.classList.remove('show'); varsDialog(); };
+      if (bd) $('#vlUn').onclick = function () { snapshot(); unbind(path); m.classList.remove('show'); persist(); renderPanel(); toast('Unlinked. It keeps its size.'); };
+      $('#vlYes').onclick = function () {
+        var e = inp.value.trim(); if (!e) { toast('Type a size name or a sum, or tap one of your sizes.'); return; }
+        var er = varError(e); if (er) { toast(er, 4000); return; }
+        var s = shapeById(S.sel); if (!s) return;
+        snapshot(); s.bind = s.bind || {}; s.bind[path] = { e: e, min: lo, max: hi };
+        m.classList.remove('show'); applyVars(); renderPanel();
+        toast(made && e === made ? 'Named it ' + made + '. Change it under Named sizes and this follows.' : 'Linked. It follows ' + prettyExpr(e) + '.', 4500);
+      };
+    }
+    draw(); m.classList.add('show');
+  }
+  function varsDialog() {
+    var m = $('#modal');
+    function draw() {
+      var rows = S.vars.map(function (v, i) {
+        var u = varUses(v.name);
+        return '<div class="vrow"><input type="text" class="txt" data-vname="' + i + '" value="' + esc(v.name) + '" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Name">' +
+          '<label class="num"><input type="number" inputmode="decimal" data-vval="' + i + '" value="' + fmt(v.v, 3) + '" aria-label="' + esc(v.name) + '"><span>mm</span></label>' +
+          '<button class="sq" data-vdel="' + i + '" aria-label="Delete ' + esc(v.name) + '">✕</button><small class="vuse">' + (u ? 'used ' + u + '×' : 'not used yet') + '</small></div>';
+      }).join('');
+      m.innerHTML = '<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="vdt"><h2 id="vdt">Named sizes</h2>' +
+        '<p class="note">Give a size a name once, then link any number box to it with <b>= Link to a size</b> above the box. Change a size here and every part that follows it updates. Sums work too: <b>width + lid_gap</b>, <b>depth / 3</b>, <b>max(wall, 1.2)</b>.</p>' +
+        (rows || '<p class="note">No sizes yet.</p>') +
+        '<div class="btns"><button class="ghost" id="vdAdd">Add a size</button><button class="primary" id="vdOk">Done</button></div></div>';
+      m.querySelectorAll('[data-vval]').forEach(function (el) { el.onchange = function () { var v = parseFloat(el.value); if (!isFinite(v)) { draw(); return; } S.vars[+el.getAttribute('data-vval')].v = v; var bad = applyVars(); if (bad) toast(bad + ' link' + (bad > 1 ? 's' : '') + ' could not be worked out; ' + (bad > 1 ? 'they keep' : 'it keeps') + ' the last size.', 4500); }; });
+      m.querySelectorAll('[data-vname]').forEach(function (el) { el.onchange = function () {
+        var i = +el.getAttribute('data-vname'), old = S.vars[i].name, n = el.value.trim();
+        if (n === old) return;
+        if (!VAR_NAME.test(n) || VAR_FN[n] || n === 'pi' || S.vars.some(function (w, j) { return j !== i && w.name === n; })) { toast('Names use letters, numbers and _, start with a letter, and can’t repeat.', 4500); draw(); return; }
+        var re = new RegExp('\\b' + old + '\\b', 'g');
+        S.vars[i].name = n; S.shapes.forEach(function (x) { if (x.bind) Object.keys(x.bind).forEach(function (k) { x.bind[k].e = x.bind[k].e.replace(re, n); }); });
+        persist(); draw();
+      }; });
+      m.querySelectorAll('[data-vdel]').forEach(function (b) { b.onclick = function () {
+        var i = +b.getAttribute('data-vdel'), u = varUses(S.vars[i].name);
+        if (u && !b.classList.contains('arm')) { b.classList.add('arm'); toast(u + ' link' + (u > 1 ? 's use' : ' uses') + ' it. Tap ✕ again to delete; those parts keep their sizes.', 5000); return; }
+        var nm = S.vars[i].name; S.vars.splice(i, 1);
+        if (u) S.shapes.forEach(function (x) { if (x.bind) { Object.keys(x.bind).forEach(function (k) { if (namesIn(x.bind[k].e).indexOf(nm) >= 0) delete x.bind[k]; }); if (!Object.keys(x.bind).length) delete x.bind; } });
+        persist(); draw(); renderPanel();
+      }; });
+      $('#vdAdd').onclick = function () { var k = 1, n; do { n = 'size' + k++; } while (S.vars.some(function (v) { return v.name === n; })); S.vars.push({ name: n, v: 10 }); persist(); draw(); var el = m.querySelector('[data-vname="' + (S.vars.length - 1) + '"]'); if (el) { el.focus(); el.select(); } };
+      $('#vdOk').onclick = function () { m.classList.remove('show'); renderPanel(); };
     }
     draw(); m.classList.add('show');
   }
@@ -6286,8 +6506,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       var colNote = '';
       if (painted) {
         var fcols = (meshes.filaments || []).filter(function (c) { return /^#[0-9a-f]{6}$/i.test(c); }).map(function (c) { return c.toUpperCase(); });
-        if (fcols.length >= painted) { S.filaments = fcols.slice(0, 8); colNote = ' Its painted colors are on, and the filament slots now match the file.'; }
-        else { while (S.filaments.length < Math.min(8, painted)) S.filaments.push(['#D94F4F', '#4FB06A', '#8E5BD9', '#E8D44D'][S.filaments.length % 4]); colNote = ' Its painted colors are on.'; }
+        if (fcols.length >= painted) { S.filaments = fcols.slice(0, 9); colNote = ' Its painted colors are on, and the filament slots now match the file.'; }
+        else { while (S.filaments.length < Math.min(9, painted)) S.filaments.push(['#D94F4F', '#4FB06A', '#8E5BD9', '#E8D44D'][S.filaments.length % 4]); colNote = ' Its painted colors are on.'; }
         gmCache.clear();
       }
       if (first) selectShape(first); else S.sel = null;
@@ -6372,7 +6592,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     var lighter = lightParts(all), ix = 0; note = lightNote;
     plates.forEach(function (pl) { pl.objects.forEach(function (o) { o.parts = o.parts.map(function () { return lighter[ix++]; }); }); });
     lightNote = note;
-    var mf = G.threeMFPlates(base, plates, 256, S.filaments);
+    var mf = G.threeMFPlates(base, plates, PR(), S.filaments);
     if (DL) {
       DL.save({ filename: base + '.zip', data: new Blob([G.zip([{ name: base + '.3mf', data: mf }])]) }).then(function () {
         toast('Saved ' + base + '.zip' + (plates.length > 1 ? ' with ' + plates.length + ' plates' : '') + '. Unzip it and open the .3mf in Bambu Studio.' + lightNote, 6000);
@@ -6437,7 +6657,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     m.querySelectorAll('[data-svp]').forEach(function (b) { b.onclick = function () {
       allPl = b.getAttribute('data-svp') === 'all';
       m.querySelectorAll('[data-svp]').forEach(function (x) { var on = x === b; x.classList.toggle('on', on); x.setAttribute('aria-pressed', on); });
-      $('#svpNote').textContent = allPl ? 'One .3mf that opens in Bambu Studio as a project with each plate on its own plate, set up for a P2S with PLA and your filament colors.' : 'Only what\u2019s on this plate.';
+      $('#svpNote').textContent = allPl ? 'One .3mf that opens in Bambu Studio as a project with each plate on its own plate, set up for your ' + PR().name + ' with PLA and your filament colors.' : 'Only what\u2019s on this plate.';
       if (allPl && (S.projectName && S.projectName !== 'my-project') && inp.value === def) inp.value = S.projectName;
     }; });
     var ok = function () { var n = inp.value.trim(); m.classList.remove('show'); go(n || def || 'printsketch-part'); };
@@ -6503,8 +6723,9 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'); }
   function fmt(v, d) { return (+v).toFixed(d == null ? 1 : d).replace(/\.0+$/, ''); }
   function stepper(path, label, unit, step, min, max, dec) {
-    var v = getPath(path);
-    return '<div class="field"><span class="lbl">' + label + '</span><div class="stepper">' +
+    var v = getPath(path), bd = bindable(path) ? boundOf(path) : null;
+    var link = !bindable(path) ? '' : '<button class="vlink' + (bd ? ' on' : '') + '" data-vbind="' + path + '" data-min="' + min + '" data-max="' + max + '" data-label="' + esc(label) + '" data-unit="' + unit + '">' + (bd ? '= ' + esc(prettyExpr(bd.e)) + (varError(bd.e) ? ' \u26a0' : '') : '= Link to a size') + '</button>';
+    return '<div class="field' + (bd ? ' bound' : '') + '"><span class="lbl">' + label + link + '</span><div class="stepper">' +
       '<button class="sq" data-step="' + path + '" data-d="' + (-step) + '" data-min="' + min + '" data-max="' + max + '" aria-label="Less ' + label + '">−</button>' +
       '<label class="num"><input type="number" inputmode="decimal" data-num="' + path + '" data-min="' + min + '" data-max="' + max + '" value="' + fmt(v, dec) + '" aria-label="' + label + '"><span>' + unit + '</span></label>' +
       '<button class="sq" data-step="' + path + '" data-d="' + step + '" data-min="' + min + '" data-max="' + max + '" aria-label="More ' + label + '">+</button></div></div>';
@@ -6578,8 +6799,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       h += '<h2>Draw a shape</h2><p class="sub">Pick a tool on the left and draw on the grid. Every outline closes itself.</p>';
       h += '<ul class="tips"><li><b>S Pen</b> draws</li><li><b>One finger</b> moves the view, <b>two fingers</b> zoom</li><li>Tap a shape to select it. Tap again to reach the one underneath, or use the Object list at the top left</li><li>Mouse: left button draws, right button or wheel moves and zooms</li></ul>';
       h += toggle('fingerDraw', 'Draw with finger too') + toggle('snap', 'Snap to other objects while moving') + seg('handles', '3D handles', [['normal', 'Normal'], ['small', 'Small'], ['off', 'Off']]) + toggle('openLine', 'Pen and Lines draw lines, not closed shapes') + (S.openLine ? stepper('lineW', 'Line width', 'mm', 0.2, 0.4, 20, 1) + '<p class="note">Lines can be raised, used as an inlay (pick them under <b>My drawing</b>), or set to <b>A hole</b> to cut a groove.</p>' : '');
-      h += stepper('T', 'Height for new shapes', 'mm', 1, 0.2, 256, 1);
-      h += '<div class="btns"><button class="ghost" data-act="add-jar">Make a screw-top jar</button><button class="ghost" data-act="lib-open">My parts</button></div><div class="btns"><button class="ghost" data-act="add-sphere">Make a sphere</button></div>';
+      h += stepper('T', 'Height for new shapes', 'mm', 1, 0.2, 330, 1);
+      h += '<div class="btns"><button class="ghost" data-act="add-jar">Make a screw-top jar</button><button class="ghost" data-act="lib-open">My parts</button></div><div class="btns"><button class="ghost" data-act="add-sphere">Make a sphere</button><button class="ghost" data-act="vars">Named sizes' + (S.vars.length ? ' (' + S.vars.length + ')' : '') + '</button><button class="ghost" data-act="printer">Printer: ' + PR().name + '</button></div>';
       if (GS().length) h += '<div class="btns"><button class="ghost" data-act="view3d">See in 3D</button>' + '</div>' + saveButtons('Save this plate') + '<button class="danger" data-act="clear">Clear this plate</button>';
       if (traceSess && traceSess.ids.length) h += traceControls();
       return h;
@@ -6609,11 +6830,11 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
         S.filaments.map(function (c, i) { var on = filOf(s) === i + 1; return '<button class="sw' + (on ? ' on' : '') + '" data-fil="' + (i + 1) + '" aria-label="Filament ' + (i + 1) + '" aria-pressed="' + on + '"><span style="background:' + c + '"></span>' + (i + 1) + '</button>'; }).join('') + '</div></div>';
     }
     h += '<div class="box"><h3>Size</h3>' +
-      stepper('sel.w', 'X · width', 'mm', 1, 0.5, 256, 1) + stepper('sel.d', 'Y · depth', 'mm', 1, 0.5, 256, 1) + toggle('lock', 'Keep proportions when resizing');
-    if (!isHole) h += stepper('sel.h', 'Z · height', 'mm', 1, 0.2, 256, 1);
+      stepper('sel.w', 'X · width', 'mm', 1, 0.5, 330, 1) + stepper('sel.d', 'Y · depth', 'mm', 1, 0.5, 330, 1) + toggle('lock', 'Keep proportions when resizing');
+    if (!isHole) h += stepper('sel.h', 'Z · height', 'mm', 1, 0.2, 330, 1);
     else {
       h += toggle('sel.through', 'Cut all the way through');
-      if (s.through === false) h += stepper('sel.z', 'Starts at height (floor left under it)', 'mm', 0.5, 0, 255, 1) + stepper('sel.h', 'Hole depth', 'mm', 1, 0.2, 256, 1);
+      if (s.through === false) h += stepper('sel.z', 'Starts at height (floor left under it)', 'mm', 0.5, 0, 255, 1) + stepper('sel.h', 'Hole depth', 'mm', 1, 0.2, 330, 1);
     }
     h += '</div>';
     h += '<div class="box"><h3>Position <span class="note" style="font-weight:400">(center of the shape)</span></h3>' +
@@ -6788,8 +7009,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     h += '<p class="note">' + list.map(function (s) { return esc(shapeLabel(s).split(' · ')[0]); }).join(', ') + '</p>';
     h += '<div class="btns">' + (sameGrp ? '<button class="ghost" data-act="m-ungroup">Ungroup</button>' + (list.every(function (x) { return x.kind !== 'mesh'; }) ? '<button class="ghost" data-act="m-to-inlay">Use as inlay →</button>' : '') : '<button class="primary" data-act="m-group">Group them</button>') + '</div>';
     if (list.some(function (x) { return x.role !== 'hole'; })) h += '<div class="box"><h3>Combine into one object</h3><p class="note">Joins these into a single object, keeping their colors, holes and inlays, so you can connect it, cut it, tilt it and use the other single-object tools. Undo splits it back.</p><button class="ghost" data-act="m-combine">Combine into one object</button></div>';
-    h += '<div class="box"><h3>Size (all together)</h3>' + stepper('multi.w', 'X · width', 'mm', 1, 0.5, 256, 1) + stepper('multi.d', 'Y · depth', 'mm', 1, 0.5, 256, 1) +
-      toggle('lock', 'Keep proportions when resizing') + stepper('multi.h', 'Z · height', 'mm', 1, 0.2, 256, 1) + '</div>';
+    h += '<div class="box"><h3>Size (all together)</h3>' + stepper('multi.w', 'X · width', 'mm', 1, 0.5, 330, 1) + stepper('multi.d', 'Y · depth', 'mm', 1, 0.5, 330, 1) +
+      toggle('lock', 'Keep proportions when resizing') + stepper('multi.h', 'Z · height', 'mm', 1, 0.2, 330, 1) + '</div>';
     h += '<div class="box"><h3>Position <span class="note" style="font-weight:400">(center of the selection)</span></h3>' + stepper('multi.cx', 'X', 'mm', 1, -300, 300, 1) + stepper('multi.cy', 'Y', 'mm', 1, -300, 300, 1) + stepper('multi.z', 'Raised off the plate', 'mm', 0.5, -255, 255, 1) + '</div>';
     var sj = seamJoints(list), sh = seamHolesOf(list);
     if (sj.length || sh.length) h += '<div class="box"><h3>Seam grooves</h3><p class="note">Makes touching objects look like separate pieces while they print as one: a groove goes around the outside of each joint' + (sj.length ? ' (' + sj.length + ' found)' : '') + '. The bottom stays flat.</p>' +
@@ -7002,7 +7223,9 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       if (a === 'fit') { var all = GS().map(outline); fit2d(all.length ? G.bbox(all) : null); render2d(); return; }
       S.tool = a; polyPts = []; meas3 = null; meas3Drag = false; renderPanel(); render2d(); if (S.view3d) draw3d(true); return;
     }
+    if ((a = t.getAttribute('data-vbind'))) { varLinkDialog(a, t.getAttribute('data-label'), +t.getAttribute('data-min'), +t.getAttribute('data-max'), t.getAttribute('data-unit')); return; }
     if ((a = t.getAttribute('data-step'))) {
+      unbind(a);
       var d = +t.getAttribute('data-d'), v = Math.round((+getPath(a) + d) * 1000) / 1000;
       v = Math.max(+t.getAttribute('data-min'), Math.min(+t.getAttribute('data-max'), v));
       setPath(a, v); renderPanel(); afterField(a); return;
@@ -7102,6 +7325,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       case 'add-box': addSolid('rect'); break;
       case 'add-jar': jarDialog(); break;
       case 'add-sphere': sphereDialog(); break;
+      case 'vars': varsDialog(); break;
+      case 'printer': printerDialog(); break;
       case 'cam-top': case 'cam-front': case 'cam-side': case 'cam-bottom': (function () {
         var cm = viewer.cam, P = { 'cam-top': [-Math.PI / 2, 1.5699], 'cam-front': [-Math.PI / 2, 0.12], 'cam-side': [0, 0.12], 'cam-bottom': [-Math.PI / 2, -1.25] }[a];
         cm.yaw = P[0]; cm.pitch = P[1]; viewer.draw(); if (viewer.onCamEnd) viewer.onCamEnd();
@@ -7259,6 +7484,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     if ((a = t.getAttribute('data-fcurvenum'))) { var at2 = a.slice(7), fc3 = fontTarget(at2); if (fc3) { snapshot(); fc3.font = fontOf(fc3.font); fc3.font.curve = Math.max(-340, Math.min(340, +t.value || 0)); if (at2 === 'inlay') fitInlay(true); changed(true); } return; }
     if ((a = t.getAttribute('data-num'))) {
       var v = parseFloat(t.value); if (isNaN(v)) { renderPanel(); return; }
+      unbind(a);
       v = Math.max(+t.getAttribute('data-min'), Math.min(+t.getAttribute('data-max'), v));
       setPath(a, v); renderPanel(); afterField(a); return;
     }
@@ -7351,9 +7577,9 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     var m = $('#modal');
     function draw() {
       m.innerHTML = '<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="cet"><h2 id="cet">Filament colors</h2>' +
-        '<p class="note">Match these to the filament in your AMS slots. They show in the preview and are saved with your file.</p>' +
+        '<p class="note">Match these to the filament in your AMS slots. They show in the preview and are saved with your file.' + (S.printer === 'h3c' ? ' The H3C takes up to 9; tool 8 is the one for 2.85 mm TPU, so put a TPU color in slot 8 and pick TPU for it in Bambu Studio.' : (S.filaments.length > 4 ? ' The P2S\u2019s AMS holds 4, so a plate can use 4 of these at once unless you add a second AMS.' : '')) + '</p>' +
         S.filaments.map(function (c, i) { return '<label class="color"><input type="color" data-fc="' + i + '" value="' + c + '">Slot ' + (i + 1) + '</label>'; }).join('') +
-        '<div class="btns">' + (S.filaments.length < 8 ? '<button class="ghost" id="fcAdd">Add a slot</button>' : '') + (S.filaments.length > 1 ? '<button class="ghost" id="fcDel">Remove last slot</button>' : '') + '</div>' +
+        '<div class="btns">' + (S.filaments.length < PR().slots ? '<button class="ghost" id="fcAdd">Add a slot</button>' : '') + (S.filaments.length > 1 ? '<button class="ghost" id="fcDel">Remove last slot</button>' : '') + '</div>' +
         '<div class="btns"><button class="primary" id="fcDone">Done</button></div></div>';
       m.querySelectorAll('[data-fc]').forEach(function (inp) { inp.addEventListener('input', function () { S.filaments[+inp.getAttribute('data-fc')] = inp.value.toUpperCase(); gmCache.clear(); persist(); render2d(); update3dIfNeeded(); }); });
       var ad = $('#fcAdd'); if (ad) ad.onclick = function () { S.filaments.push(['#D94F4F', '#4FB06A', '#8E5BD9', '#E8D44D'][S.filaments.length % 4]); draw(); persist(); };
@@ -7365,7 +7591,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   /* ---------------- projects ---------------- */
   function projectData() {
     return { app: 'PrintSketch', version: VERSION, format: 1, name: S.projectName || 'my-project', savedAt: new Date().toISOString(),
-      shapes: S.shapes.map(cleanShape), nextId: S.nextId, T: S.T, lock: S.lock, wall: S.wall, floorT: S.floorT, inlay: S.inlay, hinge: S.hinge, filaments: S.filaments, plates: S.plates, plate: S.plate, groupNames: S.groupNames };
+      shapes: S.shapes.map(cleanShape), nextId: S.nextId, T: S.T, lock: S.lock, wall: S.wall, floorT: S.floorT, inlay: S.inlay, hinge: S.hinge, filaments: S.filaments, plates: S.plates, plate: S.plate, groupNames: S.groupNames, vars: S.vars, printer: S.printer, fitBoth: S.fitBoth };
   }
   function safeName(n) { return (n || '').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'my-project'; }
   function saveProject() {
@@ -7385,7 +7611,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     S.nextId = Math.max(d.nextId || 1, S.shapes.reduce(function (m, x) { return Math.max(m, x.id + 1); }, 1));
     ['T', 'lock', 'wall', 'floorT'].forEach(function (k) { if (d[k] != null) S[k] = d[k]; });
     if (d.inlay) Object.assign(S.inlay, d.inlay);
-    S.groupNames = d.groupNames || {}; S.multi = [];
+    S.groupNames = d.groupNames || {}; S.multi = []; S.vars = Array.isArray(d.vars) ? d.vars : []; if (PRINTERS[d.printer]) S.printer = d.printer; S.fitBoth = !!d.fitBoth; applyPrinter();
     if (Array.isArray(d.filaments) && d.filaments.length) S.filaments = d.filaments;
     S.plates = Array.isArray(d.plates) && d.plates.length ? d.plates : [{ id: 1, name: 'Main plate' }]; S.plate = d.plate && S.plates.some(function (p) { return p.id === d.plate; }) ? d.plate : S.plates[0].id;
     if (d.hinge) { Object.assign(S.hinge, d.hinge); S.hinge.angle = 0; }
@@ -7424,7 +7650,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       if (filMap[f] != null) return filMap[f];
       var c = (cols[f - 1] || '').toUpperCase(), at = c ? S.filaments.findIndex(function (k) { return (k || '').toUpperCase() === c; }) : -1;
       if (at >= 0) filMap[f] = at + 1;
-      else if (c && S.filaments.length < 8) { S.filaments.push(c); filMap[f] = S.filaments.length; }
+      else if (c && S.filaments.length < 9) { S.filaments.push(c); filMap[f] = S.filaments.length; }
       else { filMap[f] = Math.min(f, S.filaments.length); if (c) full = true; }
       return filMap[f];
     };
@@ -7451,6 +7677,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       if (x.h == null) x.h = d.T || 4; if (x.z == null) x.z = 0; if (x.through == null) x.through = true;
     });
     Object.keys(d.groupNames || {}).forEach(function (g) { if (grpMap[g]) S.groupNames[grpMap[g]] = d.groupNames[g]; });
+    addMissingVars(d.vars);
     // on this plate: set it beside what is already there
     if (mode === 'here') {
       var here = S.shapes.filter(function (x) { return (x.plate || 1) === S.plate && x.kind !== 'decal' && x.kind !== 'conn'; });
@@ -7503,7 +7730,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       $('#mpClose').onclick = function () { m.classList.remove('show'); };
     });
   }
-  var BACKUP_SETTINGS = ['handles', 'snap', 'fingerDraw', 'lock', 'wall', 'floorT', 'openLine', 'lineW', 'T', 'knitTex', 'seam', 'tiltStep', 'filaments'];
+  var BACKUP_SETTINGS = ['handles', 'snap', 'fingerDraw', 'lock', 'wall', 'floorT', 'openLine', 'lineW', 'T', 'knitTex', 'seam', 'tiltStep', 'filaments', 'lid', 'screw', 'jar', 'rep', 'stand', 'loft', 'sphere'];
   function backupAll() {
     toast('Packing up everything\u2026', 3000);
     Promise.all([idbAll('proj:'), idbAll('font:')]).then(function (r) {
@@ -7544,7 +7771,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
           jobs.push(idbKey('font:' + nm, { name: nm, data: data }));
         });
         var st = get('settings.json');
-        if (st) { try { var o = JSON.parse(txt(st)); BACKUP_SETTINGS.forEach(function (k) { if (o[k] != null) S[k] = o[k]; }); if (o.localFonts) localStorage.setItem('printsketch-localfonts', JSON.stringify(o.localFonts)); } catch (e) { } }
+        if (st) { try { var o = JSON.parse(txt(st)); BACKUP_SETTINGS.forEach(function (k) { if (o[k] == null) return; if (S[k] && typeof S[k] === 'object' && !Array.isArray(S[k]) && typeof o[k] === 'object') Object.assign(S[k], o[k]); else S[k] = o[k]; }); persist(); if (o.localFonts) localStorage.setItem('printsketch-localfonts', JSON.stringify(o.localFonts)); } catch (e) { } }
         Promise.all(jobs).then(loadMyFonts).then(function () {
           if (cur) { try { loadProject(JSON.parse(txt(cur))); } catch (e) { } } else { persist(); renderPanel(); }
           toast('Restored ' + (projs.length + (cur ? 1 : 0)) + ' project' + (projs.length + (cur ? 1 : 0) === 1 ? '' : 's') + ' (in My projects' + (cur ? ', and the one you were working on is open' : '') + '), ' + added + ' saved part' + (added === 1 ? '' : 's') + ' and ' + fonts.length + ' font' + (fonts.length === 1 ? '' : 's') + '.', 8000);
@@ -7558,6 +7785,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     var m = $('#modal');
     m.innerHTML = '<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pjt"><h2 id="pjt">Project</h2>' +
       '<p class="note">A project file keeps all your objects, names, holes and settings so you can open them again later or on another device.</p>' +
+      '<div class="btns"><button class="ghost" id="pjPrinter">Printer: ' + PR().name + (S.fitBoth && S.printer !== 'p2s' ? ' (fits the P2S too)' : '') + '</button></div>' +
       '<div class="field"><label class="lbl" for="pjname">Project name</label><input type="text" id="pjname" class="txt" maxlength="40" value="' + esc(S.projectName || 'my-project') + '" autocomplete="off"></div>' +
       '<div class="btns"><button class="primary" id="pjSave">Save project</button></div>' +
       '<div class="btns"><button class="ghost" id="pjLib">My parts…</button></div>' +
@@ -7580,11 +7808,12 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       m.classList.remove('show');
       confirmBox('Start a new, empty project? What is on screen now will be cleared.', function () {
         snapshot(); S.shapes = []; S.sel = null; S.multi = []; traceSess = null; S.projectName = 'my-project';
-        S.plates = [{ id: 1, name: 'Main plate' }]; S.plate = 1; S.groupNames = {}; hingeCache = null; gmCache.clear(); groupCache = { key: '', groups: [] };
+        S.plates = [{ id: 1, name: 'Main plate' }]; S.plate = 1; S.groupNames = {}; S.vars = []; hingeCache = null; gmCache.clear(); groupCache = { key: '', groups: [] };
         changed(true);
       }, 'Start new');
     };
     $('#pjClose').onclick = function () { m.classList.remove('show'); };
+    $('#pjPrinter').onclick = function () { m.classList.remove('show'); printerDialog(); };
     $('#pjLib').onclick = function () { m.classList.remove('show'); libraryDialog(); };
     $('#pjKeep').onclick = function () { S.projectName = nameIn.value.trim() || 'my-project'; m.classList.remove('show'); keepProject(); };
     $('#pjMine').onclick = function () { m.classList.remove('show'); myProjectsDialog(); };
