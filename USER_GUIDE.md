@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.30.** Tap **?** in the app to see which version you have.
+**Version 1.31.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -295,7 +295,7 @@ There are two ways to add an inlay. Use **Surface inlay** for most things; use t
 1. Select the object, then tap **Add inlay to a surface**. The view switches to 3D.
 2. Tap the spot on the object where the inlay goes. Any face works: top, side, or a face of an imported model.
 3. In the panel, choose **Text** (type it and pick a font) or **My drawing** (pick a shape or a group from the list). The drawing moves into the inlay; Undo brings it back.
-4. Pick a **Finish**: **Flush** (level with the surface), **Raised**, **Sunken** or **Cut through** (holes right through the wall, like a stencil). Pick a **Depth** of 0.4, 0.6 or 1.0 mm.
+4. Pick a **Finish**: **Flush** (level with the surface), **Raised**, **Sunken** or **Cut through** (holes right through the wall, like a stencil). Set the **Depth**: type any depth from 0.2 to 10 mm (it moves in 0.2 mm steps, one print layer each), or tap a **Quick pick** of 0.4, 0.6, 1.0 or 2.0 mm. A sunken inlay deeper than the wall under it goes right through, so keep it shallower than the wall, or use **Cut through** if you want holes.
 5. Pick its **Color (filament slot)**.
 
 **Moving and resizing it afterward**
