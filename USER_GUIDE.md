@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.32.** Tap **?** in the app to see which version you have.
+**Version 1.33.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -377,7 +377,7 @@ Good numbers for a 2–4 mm wall: holes 5–7 mm, ribs 1.2 mm (at least 0.8 mm),
 | --- | --- | --- |
 | **Hinge** | A lid or folding part that swings | **Print-in-place** or **Pinned**, **Knuckle size**, **Knuckles**, **Hinge length**, **Gap between moving parts** |
 | **Dovetail slide** | Pieces that slide together and lock | **How many**, **Slide along the edge**, **Narrow end**, **Wide end**, **Depth**, **Gap** |
-| **Alignment pegs** | Pegs on the first part, holes in the second, so they stack lined up | **How many**, **Peg diameter**, **Peg length** |
+| **Alignment pegs** | Pegs on the lower part, holes in the one that sits on it, so they stack lined up | **How many**, **Peg diameter**, **Peg length** |
 | **Magnet pockets** | Matching pockets for round magnets | **How many**, **Magnet diameter**, **Magnet thickness** |
 
 **Hinges**
@@ -388,6 +388,8 @@ Good numbers for a 2–4 mm wall: holes 5–7 mm, ribs 1.2 mm (at least 0.8 mm),
 - A **Gap between moving parts** of 0.3 mm is a good start on the P2S. Go smaller if it's floppy, bigger if it fuses.
 
 **Printing a pinned lid separately.** With **Pinned** chosen, turn on **Print the lid separately, laid flat**. The lid and its half of the hinge are moved flat onto the plate 6 mm from the box, ready to print without supports. Turn it off to see it hinged again. Don't drag the lid down by hand; this setting keeps the hinge halves matched. After printing, line up the knuckles and push the pin through.
+
+**Stacked pegs and magnets.** When one object already sits on the other (like a ball on a base plate), the order you pick them in doesn't matter: the lower one gets the pegs (or pockets) on its top and the upper one gets matching holes in its bottom. The spots go only where the two actually touch, evenly spaced around the middle, with material left around each hole. If they barely touch, like a ball with a tiny flat spot, the panel says so: use smaller pegs or fewer of them, or give the ball a bigger **Flat spot on the bottom**. If the two are apart on the plate, the second one is treated as stacking on the first, centers lined up.
 
 **Pegs on a side.** To fix a flat piece, like a name, onto the side of a box, connect them with **Alignment pegs** and set **Where** to **On a side** (it starts there when the two sit side by side). **Which side** is **Facing it** (the side the piece lies in front of) or **Front**, **Back**, **Left** or **Right**; then **Raise or lower on the side** and **Slide along the side** fine-tune the spot. Lay the piece flat, reading left to right, with its top toward the back. Holes go up into the piece's back and sideways into the side; pins shrink to fit narrow letters, down to 2 mm (use 1.75 mm filament as the pins), and bigger pins print beside the piece. Push the pins in, add glue, and press it on.
 

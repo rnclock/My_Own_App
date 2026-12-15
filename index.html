@@ -3332,7 +3332,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.32';
+  var VERSION = '1.33';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -5074,19 +5074,57 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       var sw = sidePins(B, A, P, { aAdd: new G.Mesh(), bAdd: new G.Mesh(), aCuts: [], bCuts: [], move: null, warn: '' }, bB, bA);
       r.aAdd = sw.bAdd; r.bAdd = sw.aAdd; r.aCuts = sw.bCuts; r.bCuts = sw.aCuts; r.warn = sw.warn; r.pins = sw.pins; r.pinLen = sw.pinLen; r.pinDia = sw.pinDia; r.note = sw.note; return r;
     }
-    // pegs and magnets: second object stacks on top of the first, centers lined up
-    var pts = spotPoints(A, P.count), dx = bB.cx - bA.cx, dy = bB.cy - bA.cy, topA = objTop(A), oB = outline(B);
-    if (!pts.length) { r.warn = 'There is no room on the first object for these.'; return r; }
-    pts.forEach(function (p) {
+    // pegs and magnets: one object sits on the other. If it already sits on it, whichever was picked first, the lower one gets
+    // the pegs and the spots go where the two really touch; otherwise the second stacks on the first, centers lined up.
+    if (botOf(A) > botOf(B) + 0.05 && Math.abs(botOf(A) - objTop(B)) < 0.6) {
+      var sw2 = stackConn(c, B, A, P, bB, bA), r2 = { aAdd: sw2.bAdd, bAdd: sw2.aAdd, aCuts: sw2.bCuts, bCuts: sw2.aCuts, move: null, warn: sw2.warn, note: sw2.note };
+      return r2;
+    }
+    var rs = stackConn(c, A, B, P, bA, bB); r.aAdd = rs.aAdd; r.bAdd = rs.bAdd; r.aCuts = rs.aCuts; r.bCuts = rs.bCuts; r.warn = rs.warn; r.note = rs.note;
+    return r;
+  }
+  function botOf(s) { return s.kind === 'mesh' ? s.z : (s.z || 0); }
+  /* where an object's bottom actually sits: its outline, or for a model the slice just above its lowest point */
+  function bottomRegions(s) {
+    if (s.kind !== 'mesh' || !s.mesh) return [{ outer: outline(s), holes: s.holes || [] }];
+    var m = meshOf(s), z = botOf(s) + 0.31;
+    try { var rg = G.sliceMesh(m, z + 1.37e-4); if (rg && rg.length) return rg; } catch (e) { }
+    return s.sil || [];
+  }
+  function stackConn(c, A, B, P, bA, bB) { // A is underneath, B sits on it
+    var r = { aAdd: new G.Mesh(), bAdd: new G.Mesh(), aCuts: [], bCuts: [], warn: '' };
+    var topA = objTop(A), zB = botOf(B), sitting = Math.abs(zB - topA) < 0.6, dx = sitting ? 0 : bB.cx - bA.cx, dy = sitting ? 0 : bB.cy - bA.cy;
+    var rr = P.dia / 2 + P.clr, need = rr + 0.8, cnt = Math.max(1, P.count | 0);
+    // the area both share: the top of A, and the bottom of B moved over A
+    var top = c.type === 'magnets' && A.kind === 'mesh' ? bottomRegions(A) : [{ outer: A.kind === 'mesh' ? ((A.sil || [])[0] || {}).outer || outline(A) : outline(A), holes: A.kind === 'mesh' ? [] : (A.holes || []) }];
+    if (A.kind === 'mesh') { try { var tr = G.sliceMesh(meshOf(A), topA - 0.31 + 1.37e-4); if (tr && tr.length) top = tr; } catch (e) { } }
+    var bot = bottomRegions(B).map(function (g) { var mv = function (p) { return [p[0] - dx, p[1] - dy]; }; return { outer: g.outer.map(mv), holes: (g.holes || []).map(function (h) { return h.map(mv); }) }; });
+    var inR = function (regs, x, y) { return regs.some(function (g) { return G.pointInPoly(x, y, g.outer) && !(g.holes || []).some(function (h) { return G.pointInPoly(x, y, h); }); }); };
+    var edges = []; [top, bot].forEach(function (regs) { regs.forEach(function (g) { [g.outer].concat(g.holes || []).forEach(function (ring) { for (var i = 0; i < ring.length; i++) edges.push([ring[i], ring[(i + 1) % ring.length]]); }); }); });
+    var room = function (x, y) { var d = 1e9; edges.forEach(function (e) { var ax = e[0][0], ay = e[0][1], ex = e[1][0] - ax, ey = e[1][1] - ay, L = ex * ex + ey * ey, u = L ? Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / L)) : 0; d = Math.min(d, Math.hypot(x - ax - ex * u, y - ay - ey * u)); }); return d; };
+    var bx = G.bbox(bot.map(function (g) { return g.outer; }).filter(function (o) { return o && o.length; }));
+    if (!isFinite(bx.minX)) { r.warn = 'Couldn\u2019t find the bottom of the second object.'; return r; }
+    var stp = Math.max(0.25, Math.min(1, Math.max(bx.maxX - bx.minX, bx.maxY - bx.minY) / 120)), cand = [];
+    for (var y = bx.minY; y <= bx.maxY; y += stp) for (var x = bx.minX; x <= bx.maxX; x += stp) if (inR(bot, x, y) && inR(top, x, y)) { var rm = room(x, y); if (rm >= need) cand.push([x, y, rm]); }
+    if (!cand.length) { r.warn = 'Where the two touch there isn\u2019t room for ' + fmt(P.dia) + ' mm ' + (c.type === 'pegs' ? 'pegs' : 'magnets') + '. Make them smaller' + (B.kind === 'mesh' ? ', or give the top object a bigger flat bottom' : '') + '.'; return r; }
+    // spread the spots along the longer way of the shared area, close to its middle line
+    var cx = (bx.minX + bx.maxX) / 2, cy = (bx.minY + bx.maxY) / 2, cb = G.bbox([cand.map(function (q) { return [q[0], q[1]]; })]), long = (cb.maxX - cb.minX) >= (cb.maxY - cb.minY);
+    var ext = long ? cb.maxX - cb.minX : cb.maxY - cb.minY, c0 = long ? (cb.minX + cb.maxX) / 2 : (cb.minY + cb.maxY) / 2, spots = [];
+    for (var k = 0; k < cnt; k++) {
+      var gap = Math.max(ext / cnt, 2 * need + 0.1), tgt = c0 + (k - (cnt - 1) / 2) * gap, best = null, bs = -1e9; // evenly spaced, centered
+      cand.forEach(function (q) { var al = long ? q[0] : q[1], ac = long ? q[1] - cy : q[0] - cx, sc = -Math.abs(al - tgt) * 2 - Math.abs(ac) + Math.min(q[2], need * 2) * 0.5; if (sc > bs && spots.every(function (o) { return Math.hypot(o[0] - q[0], o[1] - q[1]) > 2 * need; })) { bs = sc; best = q; } });
+      if (best) spots.push(best);
+    }
+    if (spots.length < cnt) r.note = 'Room for ' + spots.length + ' of ' + cnt + ' where the two touch.';
+    spots.forEach(function (p) {
       var q = [p[0] + dx, p[1] + dy];
-      if (!G.pointInPoly(q[0], q[1], oB)) r.warn = 'Some spots fall outside the second object. Make the two objects the same size or shape.';
       if (c.type === 'pegs') {
         r.aAdd.append(G.extrude(G.circlePts(p[0], p[1], P.dia / 2), [], topA - 0.01, topA + P.len));
-        r.bCuts.push({ pts: G.circlePts(q[0], q[1], P.dia / 2 + P.clr), z0: -1, z1: P.len + 0.4 });
+        r.bCuts.push({ pts: G.circlePts(q[0], q[1], rr), z0: zB - 1, z1: zB + P.len + 0.4 });
       } else {
-        var dep = P.thick + 0.2, rr = P.dia / 2 + P.clr;
+        var dep = P.thick + 0.2;
         r.aCuts.push({ pts: G.circlePts(p[0], p[1], rr), z0: topA - dep, z1: topA + 1 });
-        r.bCuts.push({ pts: G.circlePts(q[0], q[1], rr), z0: -1, z1: dep });
+        r.bCuts.push({ pts: G.circlePts(q[0], q[1], rr), z0: zB - 1, z1: zB + dep });
       }
     });
     return r;
