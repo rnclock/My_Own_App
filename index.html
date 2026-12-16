@@ -3332,7 +3332,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.33';
+  var VERSION = '1.34';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -4391,7 +4391,24 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
         return regs.map(function (r) { return { outer: r.outer.map(f), holes: (r.holes || []).map(function (h) { return h.map(f); }) }; });
       }
     }
+    var dz = reliefRegions(s); if (dz) return dz;
     return (s.sil || []).map(function (r) { return { outer: r.outer, holes: r.holes || [] }; });
+  }
+  /* a model with a raised design on a base (a coin, a badge, an icon tile): its design, traced just above where the base ends.
+     null when it has no base step (then its outline from above is used) */
+  function reliefRegions(s) {
+    var m; try { m = meshOf(s); } catch (e) { return null; }
+    if (!m || !m.f || !m.f.length) return null;
+    var b = m.bounds(), H = b[5] - b[2]; if (H < 0.4) return null;
+    var area = function (regs) { var a = 0; regs.forEach(function (r) { a += Math.abs(G.polyArea(r.outer)); (r.holes || []).forEach(function (h) { a -= Math.abs(G.polyArea(h)); }); }); return a; };
+    var at = function (z) { try { return G.sliceMesh(m, z + 1.37e-4) || []; } catch (e) { return []; } };
+    var a0 = area(at(b[2] + Math.min(0.2, H * 0.05)));
+    if (!(a0 > 0)) return null;
+    for (var k = 1; k < 30; k++) {
+      var z = b[2] + H * k / 30, rg = at(z), a = area(rg);
+      if (a < 0.85 * a0) return a > 0.01 * a0 && rg.length ? rg : null;
+    }
+    return null;
   }
   function regionsOf(mem) {
     var sol = mem.filter(function (x) { return x.role !== 'hole'; }).map(function (x) { return { outer: outline(x), holes: x.holes || [] }; });
@@ -5076,7 +5093,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     }
     // pegs and magnets: one object sits on the other. If it already sits on it, whichever was picked first, the lower one gets
     // the pegs and the spots go where the two really touch; otherwise the second stacks on the first, centers lined up.
-    if (botOf(A) > botOf(B) + 0.05 && Math.abs(botOf(A) - objTop(B)) < 0.6) {
+    if (sitsOn(A, B, bA, bB)) {
       var sw2 = stackConn(c, B, A, P, bB, bA), r2 = { aAdd: sw2.bAdd, bAdd: sw2.aAdd, aCuts: sw2.bCuts, bCuts: sw2.aCuts, move: null, warn: sw2.warn, note: sw2.note };
       return r2;
     }
@@ -5084,21 +5101,26 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     return r;
   }
   function botOf(s) { return s.kind === 'mesh' ? s.z : (s.z || 0); }
+  /* is U on top of L? They overlap from above, U reaches higher than L and doesn't start below it */
+  function sitsOn(U, L, bU, bL) {
+    var tL = objTop(L), over = bU.minX < bL.maxX && bU.maxX > bL.minX && bU.minY < bL.maxY && bU.maxY > bL.minY;
+    return over && objTop(U) > tL + 0.5 && botOf(U) >= botOf(L) - 0.05; // resting on it, sunk into it, or hovering over it
+  }
   /* where an object's bottom actually sits: its outline, or for a model the slice just above its lowest point */
-  function bottomRegions(s) {
+  function bottomRegions(s, at) {
     if (s.kind !== 'mesh' || !s.mesh) return [{ outer: outline(s), holes: s.holes || [] }];
-    var m = meshOf(s), z = botOf(s) + 0.31;
+    var m = meshOf(s), z = Math.max(botOf(s), at == null ? -1e9 : at) + 0.31;
     try { var rg = G.sliceMesh(m, z + 1.37e-4); if (rg && rg.length) return rg; } catch (e) { }
     return s.sil || [];
   }
   function stackConn(c, A, B, P, bA, bB) { // A is underneath, B sits on it
     var r = { aAdd: new G.Mesh(), bAdd: new G.Mesh(), aCuts: [], bCuts: [], warn: '' };
-    var topA = objTop(A), zB = botOf(B), sitting = Math.abs(zB - topA) < 0.6, dx = sitting ? 0 : bB.cx - bA.cx, dy = sitting ? 0 : bB.cy - bA.cy;
+    var topA = objTop(A), sitting = sitsOn(B, A, bB, bA), zB = sitting ? Math.max(botOf(B), topA) : botOf(B), dx = sitting ? 0 : bB.cx - bA.cx, dy = sitting ? 0 : bB.cy - bA.cy;
     var rr = P.dia / 2 + P.clr, need = rr + 0.8, cnt = Math.max(1, P.count | 0);
     // the area both share: the top of A, and the bottom of B moved over A
     var top = c.type === 'magnets' && A.kind === 'mesh' ? bottomRegions(A) : [{ outer: A.kind === 'mesh' ? ((A.sil || [])[0] || {}).outer || outline(A) : outline(A), holes: A.kind === 'mesh' ? [] : (A.holes || []) }];
     if (A.kind === 'mesh') { try { var tr = G.sliceMesh(meshOf(A), topA - 0.31 + 1.37e-4); if (tr && tr.length) top = tr; } catch (e) { } }
-    var bot = bottomRegions(B).map(function (g) { var mv = function (p) { return [p[0] - dx, p[1] - dy]; }; return { outer: g.outer.map(mv), holes: (g.holes || []).map(function (h) { return h.map(mv); }) }; });
+    var bot = bottomRegions(B, sitting ? topA : null).map(function (g) { var mv = function (p) { return [p[0] - dx, p[1] - dy]; }; return { outer: g.outer.map(mv), holes: (g.holes || []).map(function (h) { return h.map(mv); }) }; });
     var inR = function (regs, x, y) { return regs.some(function (g) { return G.pointInPoly(x, y, g.outer) && !(g.holes || []).some(function (h) { return G.pointInPoly(x, y, h); }); }); };
     var edges = []; [top, bot].forEach(function (regs) { regs.forEach(function (g) { [g.outer].concat(g.holes || []).forEach(function (ring) { for (var i = 0; i < ring.length; i++) edges.push([ring[i], ring[(i + 1) % ring.length]]); }); }); });
     var room = function (x, y) { var d = 1e9; edges.forEach(function (e) { var ax = e[0][0], ay = e[0][1], ex = e[1][0] - ax, ey = e[1][1] - ay, L = ex * ex + ey * ey, u = L ? Math.max(0, Math.min(1, ((x - ax) * ex + (y - ay) * ey) / L)) : 0; d = Math.min(d, Math.hypot(x - ax - ex * u, y - ay - ey * u)); }); return d; };
@@ -7107,7 +7129,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     }
     else if (d.src !== 'shape') h += '<div class="field"><input type="text" class="txt" data-dtext="1" value="' + esc(d.text || '') + '" placeholder="Type here" aria-label="Inlay text"></div>' + fontControls('decal', d.font);
     else {
-      var dr = flatSolids().concat(GS().filter(function (x) { return (x.role === 'hole' && x.kind !== 'mesh') || (x.kind === 'mesh' && x.compound && x.role !== 'hole'); })).filter(function (x) { return x.id !== d.target; });
+      var dr = flatSolids().concat(GS().filter(function (x) { return (x.role === 'hole' && x.kind !== 'mesh') || (x.kind === 'mesh' && x.role !== 'hole'); })).filter(function (x) { return x.id !== d.target; });
       h += d.regs && d.regs.length ? '<p class="note">Using your drawing. Pick another to swap it.</p>' : '<p class="note">Pick one of your drawings. It moves into the inlay (Undo brings it back).</p>';
       h += dr.length ? '<div class="field"><select data-dshape="1" aria-label="Drawing for the inlay"><option value="">Choose a drawing…</option>' + groupOptions(null) + dr.map(function (x) { return '<option value="' + x.id + '">' + esc(shapeLabel(x)) + '</option>'; }).join('') + '</select></div>' : '<p class="note">Draw a shape in 2D first.</p>';
     }
@@ -7924,7 +7946,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   renderPanel();
   requestAnimationFrame(function () { size2d(); if (GS().length) fit2d(G.bbox(GS().map(outline))); render2d(); });
   if (!viewer.ok) toast('3D preview is not available on this device. Drawing and saving still work.', 6000);
-  window.__toS = toS; window.__inlayRegs = function () { return inlayRegions(); }; window.__viewer = viewer; window.__ps = { S: S, G: G, render2d: render2d, update3d: update3d, inlayMeshes: inlayMeshes, buildHinge: buildHinge, drawPartMesh: drawPartMesh, drawParts: drawParts, addShape: addShape, changed: changed, partGroups: function () { return partGroups(); }, cutList: function (g) { return cutList(g); }, shapesJson: function () { return shapesJson(); }, writeStore: function () { writeStore(); }, draw3dFast: function () { draw3d(true, true); }, mapShape: function (s, f) { mapShape(s, f); } };
+  window.__toS = toS; window.__inlayRegs = function () { return inlayRegions(); }; window.__viewer = viewer; window.__ps = { S: S, G: G, connGeom: function (c) { return connGeom(c); }, meshShape: function (m, n) { return meshShape(m, n); }, render2d: render2d, update3d: update3d, inlayMeshes: inlayMeshes, buildHinge: buildHinge, drawPartMesh: drawPartMesh, drawParts: drawParts, addShape: addShape, changed: changed, partGroups: function () { return partGroups(); }, cutList: function (g) { return cutList(g); }, shapesJson: function () { return shapesJson(); }, writeStore: function () { writeStore(); }, draw3dFast: function () { draw3d(true, true); }, mapShape: function (s, f) { mapShape(s, f); } };
 })();
 
 </script>

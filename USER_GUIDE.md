@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.33.** Tap **?** in the app to see which version you have.
+**Version 1.34.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -294,7 +294,7 @@ There are two ways to add an inlay. Use **Surface inlay** for most things; use t
 
 1. Select the object, then tap **Add inlay to a surface**. The view switches to 3D.
 2. Tap the spot on the object where the inlay goes. Any face works: top, side, or a face of an imported model.
-3. In the panel, choose **Text** (type it and pick a font) or **My drawing** (pick a shape or a group from the list). The drawing moves into the inlay; Undo brings it back.
+3. In the panel, choose **Text** (type it and pick a font) or **My drawing** (pick a shape, a group, a combined object or an imported model from the list). The drawing moves into the inlay; Undo brings it back. For an imported model with a raised design on a base (a coin, badge or icon tile, like parts saved in **My parts**), only the raised design is traced, just above where the base ends; a model without one uses its outline from above.
 4. Pick a **Finish**: **Flush** (level with the surface), **Raised**, **Sunken** or **Cut through** (holes right through the wall, like a stencil). Set the **Depth**: type any depth from 0.2 to 10 mm (it moves in 0.2 mm steps, one print layer each), or tap a **Quick pick** of 0.4, 0.6, 1.0 or 2.0 mm. A sunken inlay deeper than the wall under it goes right through, so keep it shallower than the wall, or use **Cut through** if you want holes.
 5. Pick its **Color (filament slot)**.
 
@@ -389,7 +389,7 @@ Good numbers for a 2–4 mm wall: holes 5–7 mm, ribs 1.2 mm (at least 0.8 mm),
 
 **Printing a pinned lid separately.** With **Pinned** chosen, turn on **Print the lid separately, laid flat**. The lid and its half of the hinge are moved flat onto the plate 6 mm from the box, ready to print without supports. Turn it off to see it hinged again. Don't drag the lid down by hand; this setting keeps the hinge halves matched. After printing, line up the knuckles and push the pin through.
 
-**Stacked pegs and magnets.** When one object already sits on the other (like a ball on a base plate), the order you pick them in doesn't matter: the lower one gets the pegs (or pockets) on its top and the upper one gets matching holes in its bottom. The spots go only where the two actually touch, evenly spaced around the middle, with material left around each hole. If they barely touch, like a ball with a tiny flat spot, the panel says so: use smaller pegs or fewer of them, or give the ball a bigger **Flat spot on the bottom**. If the two are apart on the plate, the second one is treated as stacking on the first, centers lined up.
+**Stacked pegs and magnets.** When one object is on top of the other (resting on it, sunk a little into it, or hovering above it, like a ball on a base plate), the order you pick them in doesn't matter: the lower one gets the pegs (or pockets) on its top and the upper one gets matching holes in its bottom. The spots go only where the two actually touch, evenly spaced around the middle, with material left around each hole. If they barely touch, like a ball with a tiny flat spot, the panel says so: use smaller pegs or fewer of them, or give the ball a bigger **Flat spot on the bottom**. If the two are apart on the plate, the second one is treated as stacking on the first, centers lined up.
 
 **Pegs on a side.** To fix a flat piece, like a name, onto the side of a box, connect them with **Alignment pegs** and set **Where** to **On a side** (it starts there when the two sit side by side). **Which side** is **Facing it** (the side the piece lies in front of) or **Front**, **Back**, **Left** or **Right**; then **Raise or lower on the side** and **Slide along the side** fine-tune the spot. Lay the piece flat, reading left to right, with its top toward the back. Holes go up into the piece's back and sideways into the side; pins shrink to fit narrow letters, down to 2 mm (use 1.75 mm filament as the pins), and bigger pins print beside the piece. Push the pins in, add glue, and press it on.
 
