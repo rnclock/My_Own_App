@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.34.** Tap **?** in the app to see which version you have.
+**Version 1.35.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -185,9 +185,9 @@ With both pieces kept, each becomes its own object, moved apart a little; a flat
 - **Top or Bottom:** it lands in the middle; drag it into place. The head always sits on the part's real top (or bottom) surface, even on rounded parts or after you change the part's height.
 - **Front, Back, Left or Right:** the hole runs sideways, level with the plate, from that face into the part. It starts centered and half way up. Set **Height of the hole center** and **Length** in its panel, and drag it along the face to move it. Changing the face puts it back in the middle of the part. Sideways holes print without supports up to about M5.
 
-**Screw-top jar.** Tap **+ Jar** in 3D (or **Make a screw-top jar** with nothing selected). Set **Inside diameter**, **Inside height**, **Wall thickness**, **Thread pitch** and **Thread gap**, then **Make the jar**. You get the jar and a ridged cap. The cap prints top-down; flip it over to screw it on. Don't resize the jar or cap afterward, or the threads won't match; make a new one instead.
+**Screw-top jar.** Tap **+ Jar** in 3D (or, in 2D, **Make a screw-top jar** in the panel with nothing selected). Set **Inside diameter**, **Inside height**, **Wall thickness**, **Thread pitch** and **Thread gap**, then **Make the jar**. You get the jar and a ridged cap. The cap prints top-down; flip it over to screw it on. Don't resize the jar or cap afterward, or the threads won't match; make a new one instead.
 
-**Sphere.** Tap **+ Sphere** in 3D (or **Make a sphere** with nothing selected). Set the **Diameter**, turn on **Hollow inside** for a shell and set its **Wall thickness**, and give it a small **Flat spot on the bottom** (about 1 mm) so it sticks to the plate. A solid sphere needs tree supports on the build plate. A hollow one prints best cut in half (**Cut → Flat across** at half its height), each half printed rim-down, then glued; add **Alignment pegs** between the halves to line them up.
+**Sphere.** Tap **+ Sphere** in 3D (or, in 2D, **Make a sphere** in the panel with nothing selected). Set the **Diameter**, turn on **Hollow inside** for a shell and set its **Wall thickness**, and give it a small **Flat spot on the bottom** (about 1 mm) so it sticks to the plate. A solid sphere needs tree supports on the build plate. A hollow one prints best cut in half (**Cut → Flat across** at half its height), each half printed rim-down, then glued; add **Alignment pegs** between the halves to line them up.
 
 ## Spinning a drawing into a round part
 

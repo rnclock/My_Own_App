@@ -3332,7 +3332,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.34';
+  var VERSION = '1.35';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -6865,8 +6865,11 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       h += '<ul class="tips"><li><b>S Pen</b> draws</li><li><b>One finger</b> moves the view, <b>two fingers</b> zoom</li><li>Tap a shape to select it. Tap again to reach the one underneath, or use the Object list at the top left</li><li>Mouse: left button draws, right button or wheel moves and zooms</li></ul>';
       h += toggle('fingerDraw', 'Draw with finger too') + toggle('snap', 'Snap to other objects while moving') + seg('handles', '3D handles', [['normal', 'Normal'], ['small', 'Small'], ['off', 'Off']]) + toggle('openLine', 'Pen and Lines draw lines, not closed shapes') + (S.openLine ? stepper('lineW', 'Line width', 'mm', 0.2, 0.4, 20, 1) + '<p class="note">Lines can be raised, used as an inlay (pick them under <b>My drawing</b>), or set to <b>A hole</b> to cut a groove.</p>' : '');
       h += stepper('T', 'Height for new shapes', 'mm', 1, 0.2, 330, 1);
-      h += '<div class="btns"><button class="ghost" data-act="add-jar">Make a screw-top jar</button><button class="ghost" data-act="lib-open">My parts</button></div><div class="btns"><button class="ghost" data-act="add-sphere">Make a sphere</button><button class="ghost" data-act="vars">Named sizes' + (S.vars.length ? ' (' + S.vars.length + ')' : '') + '</button><button class="ghost" data-act="printer">Printer: ' + PR().name + '</button></div>';
-      if (GS().length) h += '<div class="btns"><button class="ghost" data-act="view3d">See in 3D</button>' + '</div>' + saveButtons('Save this plate') + '<button class="danger" data-act="clear">Clear this plate</button>';
+      // in 3D the bar under the view already has + Sphere and + Jar, so they only show here in 2D
+      var vb = '<button class="ghost" data-act="vars">Named sizes' + (S.vars.length ? ' (' + S.vars.length + ')' : '') + '</button><button class="ghost" data-act="printer">Printer: ' + PR().name + '</button>';
+      h += S.view3d ? '<div class="btns"><button class="ghost" data-act="lib-open">My parts</button>' + vb + '</div>'
+        : '<div class="btns"><button class="ghost" data-act="add-jar">Make a screw-top jar</button><button class="ghost" data-act="lib-open">My parts</button></div><div class="btns"><button class="ghost" data-act="add-sphere">Make a sphere</button>' + vb + '</div>';
+      if (GS().length) h += saveButtons('Save this plate') + '<button class="danger" data-act="clear">Clear this plate</button>';
       if (traceSess && traceSess.ids.length) h += traceControls();
       return h;
     }
