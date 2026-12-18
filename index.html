@@ -3332,7 +3332,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.35';
+  var VERSION = '1.36';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -4421,6 +4421,42 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     }
     return overlap ? G.unionRegions(sol, cut) : sol;
   }
+  /* a drawing made of several colors (a combined object or a group): what each color shows from above. Pieces that sit
+     higher cover the ones under them, like looking down on the real thing. [] when it has only one color. */
+  function colorLayers(items, f) {
+    items = items.filter(function (x) { return x.kind !== 'decal' && x.kind !== 'conn' && x.kind !== 'mesh' && x.role !== 'hole'; });
+    var cols = {}; items.forEach(function (x) { cols[filOf(x)] = 1; });
+    if (Object.keys(cols).length < 2) return [];
+    var cut = items.filter(function (x) { return x.role === 'hole'; }).map(outline), top = function (x) { return (x.z || 0) + (x.h || 0); };
+    var byFil = {};
+    items.forEach(function (x) {
+      var above = items.filter(function (y) { return y !== x && top(y) > top(x) + 1e-6 && filOf(y) !== filOf(x); }).map(outline);
+      var vis = above.length ? G.unionRegions([{ outer: outline(x), holes: x.holes || [] }], above) : [{ outer: outline(x), holes: x.holes || [] }];
+      (byFil[filOf(x)] = byFil[filOf(x)] || []).push.apply(byFil[filOf(x)], vis);
+    });
+    var out = [];
+    Object.keys(byFil).forEach(function (k) {
+      var rg = byFil[k].length > 1 ? G.unionRegions(byFil[k], []) : byFil[k];
+      rg = rg.filter(function (r) { return r.outer && r.outer.length > 2; });
+      if (!rg.length) return;
+      if (f) rg = rg.map(function (r) { return { outer: r.outer.map(f), holes: (r.holes || []).map(function (h) { return h.map(f); }) }; });
+      out.push({ fil: +k, regs: rg, top: Math.max.apply(null, items.filter(function (x) { return filOf(x) === +k; }).map(top)), area: rg.reduce(function (a, r) { return a + Math.abs(G.polyArea(r.outer)); }, 0) });
+    });
+    return out.length > 1 ? out : [];
+  }
+  function shapeColorLayers(s) {
+    if (!s || s.kind !== 'mesh') return [];
+    var flat = (s.orig || []).filter(function (x) { return x.kind !== 'decal' && x.kind !== 'conn'; });
+    if (!flat.length || flat.some(function (x) { return x.kind === 'mesh'; })) return [];
+    var b = meshOf(s).bounds(), o = s.origBox || b, ow = (o[3] - o[0]) || 1, oh = (o[4] - o[1]) || 1;
+    var kx = (b[3] - b[0]) / ow, ky = (b[4] - b[1]) / oh, ocx = (o[0] + o[3]) / 2, ocy = (o[1] + o[4]) / 2, ncx = (b[0] + b[3]) / 2, ncy = (b[1] + b[4]) / 2;
+    return colorLayers(flat, function (p) { return [ncx + (p[0] - ocx) * kx, ncy + (p[1] - ocy) * ky]; });
+  }
+  /* sizes several sets of regions the same way normRegions sizes their union */
+  function normLayers(layers, all) {
+    var b = G.bbox(all.map(function (r) { return r.outer; })), f = function (p) { return [(p[0] - b.cx) / b.w, (p[1] - b.cy) / b.w]; };
+    return layers.map(function (L) { return { fil: L.fil, top: L.top, area: L.area, regs: L.regs.map(function (r) { return { outer: r.outer.map(f), holes: (r.holes || []).map(function (h) { return h.map(f); }) }; }) }; });
+  }
   function normRegions(regs) {
     var b = G.bbox(regs.map(function (r) { return r.outer; }));
     var f = function (p) { return [(p[0] - b.cx) / b.w, (p[1] - b.cy) / b.w]; };
@@ -4537,7 +4573,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   var gmCache = new Map();
   function groupMesh(gr) {
     var key = S.filaments.length + '/' + gr.mem.concat(gr.cuts).map(function (s) { return [s.edgeT, s.edgeTs, s.edgeB, s.edgeBs, s.flareT, s.flareTs, s.flareB, s.flareBs, s.dir, s.M, s.head, s.nut, s.id, s.fil, S.shapes.indexOf(s), s.kind, s.role, s.z, s.h, s.through, s.smooth, s.raw.length, s.raw[0], s.raw[s.raw.length >> 1], s.mesh ? s.mesh.v.length + ':' + s.mesh.v.slice(0, 3).join(',') + ':' + s.mesh.v.slice(-3).join(',') : ''].join('|'); }).join('#');
-    key += '@' + gr.mem.map(function (m) { return JSON.stringify(decalsOn(m.id).map(function (d) { return [d.id, d.src, d.text, d.font, d.regs ? d.regs.length : 0, d.F, d.w, d.rot, d.mode, d.layers, d.fil, d.wrap, d.pat, d.ph, d.cell, d.line, d.around, d.thru]; })); }).join(',');
+    key += '@' + gr.mem.map(function (m) { return JSON.stringify(decalsOn(m.id).map(function (d) { return [d.id, d.src, d.text, d.font, d.regs ? d.regs.length : 0, d.F, d.w, d.rot, d.mode, d.layers, d.fil, d.wrap, d.pat, d.ph, d.cell, d.line, d.around, d.thru, d.layers2 ? d.layers2.length : 0, d.oneColor, d.noBack]; })); }).join(',');
     key += '&' + JSON.stringify(S.shapes.filter(function (c) { return c.kind === 'conn' && gr.mem.some(function (m) { return m.id === c.a || m.id === c.b; }); }).map(cleanShape));
     if (gmCache.has(key)) { var hit = gmCache.get(key); (hit.decalMeshes || []).forEach(function (dm) { var d = shapeById(dm.id); if (d) d._mesh = dm.mesh; }); return hit; }
     var res = buildGroupMesh(gr);
@@ -5419,7 +5455,16 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       var a0 = (d.rot || 0) * Math.PI / 180, c0 = Math.cos(a0), s0 = Math.sin(a0), fr = function (p) { return [p[0] * c0 - p[1] * s0, p[0] * s0 + p[1] * c0]; };
       return regs.map(function (r) { return { outer: r.outer.map(fr), holes: r.holes.map(function (h) { return h.map(fr); }) }; });
     }
-    var src = d.src === 'shape' ? (d.regs || []) : textRegionsNorm(d.text || '', d.font);
+    return placeRegions(d, d.src === 'shape' ? (d.regs || []) : textRegionsNorm(d.text || '', d.font));
+  }
+  /* the colors of a many-color drawing to lay in, each as its own inlay in its own filament: [{fil, regs}], or null */
+  function decalColorLayers(d) {
+    if (d.src !== 'shape' || !d.layers2 || !d.layers2.length || d.oneColor) return null;
+    var L = d.layers2.slice();
+    if (d.noBack) { var bi = 0; L.forEach(function (x, i) { if (x.top < L[bi].top - 1e-6 || (Math.abs(x.top - L[bi].top) < 1e-6 && x.area > L[bi].area)) bi = i; }); L.splice(bi, 1); }
+    return L.map(function (x) { return { fil: Math.min(Math.max(1, x.fil), S.filaments.length), regs: placeRegions(d, x.regs) }; });
+  }
+  function placeRegions(d, src) {
     var a = (d.rot || 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), w = d.w || 20;
     var f = function (p) { var x = p[0] * w, y = p[1] * w; return [x * c - y * s, x * s + y * c]; };
     return src.map(function (r) { return { outer: r.outer.map(f), holes: r.holes.map(function (h) { return h.map(f); }) }; });
@@ -5432,7 +5477,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     return h + ':' + v[n - 1] + ':' + (m.fc ? m.fc.length : 0);
   }
   function pruneCaches() {
-    [decCache, cutCache].forEach(function (c) { c.forEach(function (_, id) { if (!shapeById(id)) c.delete(id); }); });
+    [decCache, cutCache].forEach(function (c) { c.forEach(function (_, id) { if (!shapeById(typeof id === 'string' ? +id.split('#')[0] : id)) c.delete(id); }); });
   }
   function decalCached(mesh, d, regs) {
     var rk = regs.length + ':' + regs.map(function (r) { return r.outer.length + ',' + r.outer[0] + ',' + r.holes.length; }).join(';');
@@ -5449,8 +5494,25 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     var dm = [];
     decs.forEach(function (d) {
       var tgt = shapeById(d.target); if (!tgt || !d.F) return;
-      var tf = filOf(tgt), regs = decalRegions(d);
+      var tf = filOf(tgt), regs = decalRegions(d), layers = decalColorLayers(d);
       if (!by[tf] || !regs.length) return;
+      if (layers) {
+        try {
+          var all = new G.Mesh(), add = [];
+          layers.forEach(function (L) {
+            if (!L.regs.length) return;
+            if (L.fil === tf && (d.mode || 'flush') === 'flush') return; // same color as the object, flush: nothing to change
+            var dl = Object.assign({}, d, { id: d.id + '#' + L.fil, fil: L.fil });
+            var rl = decalCached(by[tf], dl, L.regs);
+            by[tf] = rl.target;
+            if (rl.inlay.f.length) { add.push([L.fil, rl.inlay]); all.append(rl.inlay); }
+          });
+          // the pieces go in after every color is cut, so one color's piece is never cut by the next
+          add.forEach(function (q) { by[q[0]] = by[q[0]] || new G.Mesh(); by[q[0]].append(q[1]); });
+          d._mesh = all; dm.push({ id: d.id, mesh: all });
+        } catch (e) { d._mesh = null; }
+        return;
+      }
       try {
         var r = decalCached(by[tf], d, regs);
         by[tf] = r.target;
@@ -7134,6 +7196,11 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     else {
       var dr = flatSolids().concat(GS().filter(function (x) { return (x.role === 'hole' && x.kind !== 'mesh') || (x.kind === 'mesh' && x.role !== 'hole'); })).filter(function (x) { return x.id !== d.target; });
       h += d.regs && d.regs.length ? '<p class="note">Using your drawing. Pick another to swap it.</p>' : '<p class="note">Pick one of your drawings. It moves into the inlay (Undo brings it back).</p>';
+      if (d.layers2 && d.layers2.length) {
+        h += '<div class="field"><span class="lbl">Colors</span><div class="vchips">' + d.layers2.map(function (L) { return '<span class="chip" style="display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid #3A404B;border-radius:8px"><span style="width:14px;height:14px;border-radius:50%;background:' + (S.filaments[L.fil - 1] || '#888') + '"></span>' + L.fil + '</span>'; }).join('') + '</div></div>' +
+          toggle('dec.oneColor', 'Use one color for the whole drawing') +
+          (d.oneColor ? '' : toggle('dec.noBack', 'Leave out the bottom layer (its background)') + '<p class="note">Each color goes in with its own filament slot, like the drawing. Where pieces overlap, the one on top shows. Leaving out the bottom layer drops the lowest piece, such as a card the logo sits on.</p>');
+      }
       h += dr.length ? '<div class="field"><select data-dshape="1" aria-label="Drawing for the inlay"><option value="">Choose a drawing…</option>' + groupOptions(null) + dr.map(function (x) { return '<option value="' + x.id + '">' + esc(shapeLabel(x)) + '</option>'; }).join('') + '</select></div>' : '<p class="note">Draw a shape in 2D first.</p>';
     }
     h += stepper('dec.w', 'Inlay width', 'mm', 1, 2, 250, 1);
@@ -7145,7 +7212,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     h += seg('dec.mode', 'Finish', [['flush', 'Flush'], ['raised', 'Raised'], ['sunken', 'Sunken'], ['thru', 'Cut through']]);
     if (d.mode === 'thru') h += stepper('dec.thru', 'How deep (0 = right through the wall)', 'mm', 0.5, 0, 40, 1) + '<p class="note">Cuts holes all the way through, like a mesh or a stencil. At 0 it measures the wall under the inlay. On a box, keep it less than the space inside so it doesn\u2019t reach the far wall. The color doesn\u2019t matter: nothing fills the holes.</p>';
     else h += stepper('dec.depth', 'Depth', 'mm', 0.2, 0.2, 10, 1) + seg('dec.layers', 'Quick picks', [[2, '0.4 mm'], [3, '0.6 mm'], [5, '1.0 mm'], [10, '2.0 mm']]) + '<p class="note">Any depth in 0.2 mm steps (one layer each). Deeper than the wall under it goes right through, so keep sunken inlays shallower than the wall.</p>';
-    h += '<div class="field"><div class="row"><span class="lbl">Color (filament slot)</span><button class="linkbtn" data-act="edit-colors">Edit colors</button></div><div class="swatches">' +
+    if (!(d.layers2 && d.layers2.length && !d.oneColor)) h += '<div class="field"><div class="row"><span class="lbl">Color (filament slot)</span><button class="linkbtn" data-act="edit-colors">Edit colors</button></div><div class="swatches">' +
       S.filaments.map(function (c, i) { var on = (d.fil || 2) === i + 1; return '<button class="sw' + (on ? ' on' : '') + '" data-fil="' + (i + 1) + '" aria-label="Filament ' + (i + 1) + '" aria-pressed="' + on + '"><span style="background:' + c + '"></span>' + (i + 1) + '</button>'; }).join('') + '</div></div>';
     h += toggle('dec.around', 'Go all the way around (round parts)');
     if (decv(d, 'around')) h += '<p class="note">For cylinders, jars and spun vases: ' + (d.src === 'pattern' ? 'the pattern circles the whole part at this height, sized so the ends meet up at the back.' : 'it runs around the part at this height, centered where you placed it.') + '</p>';
@@ -7567,6 +7634,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       if (dg && grg.length) {
         snapshot();
         dg.regs = normRegions(grg); dg.src = 'shape';
+        var gl = colorLayers(GS().filter(function (x) { return x.grp === gid2 && x.kind !== 'mesh'; }));
+        if (gl.length) dg.layers2 = normLayers(gl, grg); else delete dg.layers2;
         S.shapes = S.shapes.filter(function (x) { return !(x.grp === gid2 && onPlate(x)); });
         changed(true);
         toast('The group is now the inlay. Undo brings the group back.', 4000);
@@ -7577,7 +7646,9 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       var de = shapeById(S.sel), src = shapeById(+t.value);
       if (de && src) {
         snapshot();
-        de.regs = normRegions(shapeRegions(src));
+        var sr = shapeRegions(src), sl = shapeColorLayers(src);
+        de.regs = normRegions(sr);
+        if (sl.length) de.layers2 = normLayers(sl, sr); else delete de.layers2;
         de.src = 'shape';
         S.shapes = S.shapes.filter(function (x) { return x !== src; });
         changed(true);

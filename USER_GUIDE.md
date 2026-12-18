@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.35.** Tap **?** in the app to see which version you have.
+**Version 1.36.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -294,7 +294,7 @@ There are two ways to add an inlay. Use **Surface inlay** for most things; use t
 
 1. Select the object, then tap **Add inlay to a surface**. The view switches to 3D.
 2. Tap the spot on the object where the inlay goes. Any face works: top, side, or a face of an imported model.
-3. In the panel, choose **Text** (type it and pick a font) or **My drawing** (pick a shape, a group, a combined object or an imported model from the list). The drawing moves into the inlay; Undo brings it back. For an imported model with a raised design on a base (a coin, badge or icon tile, like parts saved in **My parts**), only the raised design is traced, just above where the base ends; a model without one uses its outline from above.
+3. In the panel, choose **Text** (type it and pick a font) or **My drawing** (pick a shape, a group, a combined object or an imported model from the list). The drawing moves into the inlay; Undo brings it back. For an imported model with a raised design on a base (a coin, badge or icon tile, like parts saved in **My parts**), only the raised design is traced, just above where the base ends; a model without one uses its outline from above. If the drawing has several colors (a combined object or group, like a logo), the inlay keeps them: each color goes in with its own filament slot, and where pieces overlap the one on top shows. **Leave out the bottom layer (its background)** drops the lowest piece, such as a card the logo sits on; **Use one color for the whole drawing** makes it one color instead.
 4. Pick a **Finish**: **Flush** (level with the surface), **Raised**, **Sunken** or **Cut through** (holes right through the wall, like a stencil). Set the **Depth**: type any depth from 0.2 to 10 mm (it moves in 0.2 mm steps, one print layer each), or tap a **Quick pick** of 0.4, 0.6, 1.0 or 2.0 mm. A sunken inlay deeper than the wall under it goes right through, so keep it shallower than the wall, or use **Cut through** if you want holes.
 5. Pick its **Color (filament slot)**.
 
