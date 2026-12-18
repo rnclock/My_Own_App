@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.36.** Tap **?** in the app to see which version you have.
+**Version 1.37.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -65,7 +65,7 @@ Pick a tool on the left and draw on the grid. Every outline closes itself, and e
 | **Rect** | Drag from one corner to the opposite corner. |
 | **Circle** | Drag from the center outward. |
 | **Text** | Type text, pick a font (see **Fonts** below), bold or italic, letter height and thickness. The letters come out as a group. |
-| **Photo** | Pick a photo of a sketch or logo. Use **Darkness cut-off** and **Traced width** to tune the outline. Pick an **.svg** file and it comes in as exact shapes instead (see **SVG drawings** below). |
+| **Photo** | Pick a photo of a sketch or logo. Use **Darkness cut-off** and **Traced width** to tune the outline, or turn on **Keep the colors** for a multi-color piece (see **Tracing a picture in color** below). Pick an **.svg** file and it comes in as exact shapes instead (see **SVG drawings** below). |
 
 - New shapes use the **Height for new shapes** shown when nothing is selected.
 - Shapes that **overlap** join into one part when you save. A blue outline shows what's joined.
@@ -399,10 +399,20 @@ Good numbers for a 2–4 mm wall: holes 5–7 mm, ribs 1.2 mm (at least 0.8 mm),
 
 To change or remove a connection later, pick it from the **Object** list. **Remove connection** deletes it.
 
+**Tracing a picture in color**
+
+1. Tap **Photo** and pick the picture. The **Photo trace** box is at the top of the panel while you work on it.
+2. Turn on **Keep the colors**. Set **How many colors to find** (2 to 9) and **Traced width**.
+3. **Leave out the background** (on by default) drops the color around the edge of the picture. Spots of that color inside the picture become holes (the middle of an "o", inside a ribbon loop), or join a close color around them (a white glint in a pale shine). Turn on **Keep background-colored spots inside it** to make them pieces instead.
+4. Each color found is listed with the filament it uses. Close colors reuse a filament you already have; new colors get a new slot (up to 9). Change any of them with its menu.
+
+The pieces come in as one group named **Color trace**. Print it flat, or pick it under **My drawing** for a multi-color inlay. If a color you want gets lumped in with another (a pale shine merging with white), find one more color. Works best on logos, clip art and stickers; photos with shading come out as patches of color. The settings stay while you work on that picture; to get them back later, pick the photo again.
+
 ## Selecting several, groups and plates
 
 **Selecting several objects**
 
+- In 3D, draw a box: pick the **Select** tool (or hold **Ctrl**) and drag on the plate. Every object wholly inside the box is picked; a combined object counts only if all of it is inside. Hold **Shift** or turn on **Multi** to add to what's already picked. Dragging off the plate still turns the view, and a second finger cancels the box and moves the view.
 - With a keyboard: hold **Shift** and tap or click each object.
 - On the tablet: tap **Multi** on the toolbar, then tap each object. Tap **Multi** again when you're done.
 - The panel then works on all of them at once: **Size (all together)**, **Position**, **Turn together**, **Color for all**, **Duplicate all** and **Delete all**. The 3D handles move and resize the whole set.

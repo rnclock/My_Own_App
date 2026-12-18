@@ -924,6 +924,64 @@ var G = (function () {
   }
 
 
+  /* stacked drawings seen from above: items [{regs:[{outer,holes}], label}] from bottom to top, each covering what is under it
+     (its holes let the lower ones show). Returns [{label, regs}] of what each label shows. */
+  function layerRegions(items) {
+    var all = []; items.forEach(function (it) { it.regs.forEach(function (r) { all.push(r.outer); }); });
+    if (!all.length) return [];
+    var b = bbox(all), px = Math.max(0.04, Math.max(b.w, b.h) / 2000);
+    var ox = b.minX - 3 * px, oy = b.minY - 3 * px, w = Math.ceil(b.w / px) + 6, h = Math.ceil(b.h / px) + 6, grid = new Uint8Array(w * h);
+    items.forEach(function (it) { it.regs.forEach(function (r) { scanFill(grid, w, h, [r.outer].concat(r.holes || []), ox, oy, px, it.label); }); });
+    var f = function (p) { return [ox + (p[0] + 0.5) * px, oy + (p[1] + 0.5) * px]; }, seen = {}, out = [];
+    items.forEach(function (it) {
+      if (seen[it.label]) return; seen[it.label] = 1;
+      var mask = new Uint8Array(w * h), any = false;
+      for (var i = 0; i < grid.length; i++) if (grid[i] === it.label) { mask[i] = 1; any = true; }
+      if (!any) return;
+      var regs = traceMask(mask, w, h, { tol: 0.7, minArea: 6 }).map(function (r) { return { outer: r.outer.map(f), holes: r.holes.map(function (hh) { return hh.map(f); }) }; });
+      if (regs.length) out.push({ label: it.label, regs: regs });
+    });
+    return out;
+  }
+
+  /* the colors of a model as seen from straight above: [{label, regs, top}] (label = filament). Uses the model's own
+     faces and their colors, so lettering and fine detail come out exactly as built. */
+  function topColorRegions(m, fc, base) {
+    var v = m.v, f = m.f, b = m.bounds(), W0 = b[3] - b[0], H0 = b[4] - b[1];
+    if (!(W0 > 0 && H0 > 0)) return [];
+    var px = Math.max(0.04, Math.max(W0, H0) / 1600), ox = b[0] - 3 * px, oy = b[1] - 3 * px;
+    var w = Math.ceil(W0 / px) + 6, h = Math.ceil(H0 / px) + 6, zb = new Float32Array(w * h).fill(-Infinity), lab = new Uint8Array(w * h), tops = {};
+    for (var q = 0; q < f.length; q += 3) {
+      var a0 = f[q] * 3, a1 = f[q + 1] * 3, a2 = f[q + 2] * 3;
+      var x0 = v[a0], y0 = v[a0 + 1], z0 = v[a0 + 2], x1 = v[a1], y1 = v[a1 + 1], z1 = v[a1 + 2], x2 = v[a2], y2 = v[a2 + 1], z2 = v[a2 + 2];
+      var den = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+      if (den <= 1e-12) continue; // only faces looking up
+      var L = (fc && fc[q / 3]) || base; L = Math.max(1, Math.min(255, L | 0));
+      tops[L] = Math.max(tops[L] == null ? -Infinity : tops[L], z0, z1, z2);
+      var gx0 = Math.max(0, Math.floor((Math.min(x0, x1, x2) - ox) / px)), gx1 = Math.min(w - 1, Math.ceil((Math.max(x0, x1, x2) - ox) / px));
+      var gy0 = Math.max(0, Math.floor((Math.min(y0, y1, y2) - oy) / px)), gy1 = Math.min(h - 1, Math.ceil((Math.max(y0, y1, y2) - oy) / px));
+      for (var gy = gy0; gy <= gy1; gy++) {
+        var py = oy + (gy + 0.5) * px;
+        for (var gx = gx0; gx <= gx1; gx++) {
+          var pxx = ox + (gx + 0.5) * px;
+          var l1 = ((x1 - pxx) * (y2 - py) - (y1 - py) * (x2 - pxx)) / den, l2 = ((x2 - pxx) * (y0 - py) - (y2 - py) * (x0 - pxx)) / den, l3 = 1 - l1 - l2;
+          if (l1 < -1e-7 || l2 < -1e-7 || l3 < -1e-7) continue;
+          var z = l1 * z0 + l2 * z1 + l3 * z2, k = gy * w + gx;
+          if (z > zb[k] + 1e-4) { zb[k] = z; lab[k] = L; }
+        }
+      }
+    }
+    var fm = function (p) { return [ox + (p[0] + 0.5) * px, oy + (p[1] + 0.5) * px]; }, out = [];
+    Object.keys(tops).forEach(function (key) {
+      var L = +key, mask = new Uint8Array(w * h), any = false;
+      for (var i = 0; i < lab.length; i++) if (lab[i] === L) { mask[i] = 1; any = true; }
+      if (!any) return;
+      var regs = traceMask(mask, w, h, { tol: 0.6, minArea: 4 }).map(function (r) { return { outer: r.outer.map(fm), holes: r.holes.map(function (hh) { return hh.map(fm); }) }; });
+      if (regs.length) out.push({ label: L, regs: regs, top: tops[L] });
+    });
+    return out;
+  }
+
   /* ---------------- Strokes and surface patterns ---------------- */
   function capsule(a, b, r) { // rectangle along a segment (round ends added separately)
     var dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L * r, ny = dx / L * r;
@@ -2237,6 +2295,10 @@ var G = (function () {
     return m;
   }
   function closedByIndex(m) { var E = new Map(); for (var q = 0; q < m.f.length; q += 3) for (var k = 0; k < 3; k++) { var a = m.f[q + k], b = m.f[q + (k + 1) % 3], key = a + '_' + b; E.set(key, (E.get(key) || 0) + 1); } var bad = 0; E.forEach(function (n, key) { var p2 = key.split('_'); if ((E.get(p2[1] + '_' + p2[0]) || 0) !== n) bad++; }); return { ok: bad === 0, badEdges: bad }; }
+  /* where the next inlay starts looking for its surface (in the inlay's own flat coordinates); [0,0] = its middle.
+     A many-color inlay sets it inside each color in turn, so it never starts inside the pocket an earlier color left. */
+  var inlaySeed = null;
+  function setInlaySeed(p) { inlaySeed = p || null; }
   function imprintInlay(target, F, regs, depth, mode, wrapR, opts) {
     opts = opts || {};
     if (wrapR) { // bend the outlines around the curve once, then redraw them cleanly so the stamping sees tidy edges
@@ -2291,10 +2353,10 @@ var G = (function () {
     // so faces of other parts (a cabin, the far wall) that happen to sit behind the letters are left alone
     var reach = {};
     (function () {
-      var seed = -1, best = -Infinity;
+      var seed = -1, best = -Infinity, sp = inlaySeed ? [wrapR ? wrapR * Math.sin(Math.max(-Math.PI * 0.45, Math.min(Math.PI * 0.45, inlaySeed[0] / wrapR))) : inlaySeed[0], inlaySeed[1]] : [0, 0], SX = sp[0], SY = sp[1];
       cand.forEach(function (q3) {
         var T3 = triOf(q3), d = (T3[1][0] - T3[0][0]) * (T3[2][1] - T3[0][1]) - (T3[1][1] - T3[0][1]) * (T3[2][0] - T3[0][0]);
-        var l1 = ((T3[1][0]) * (T3[2][1]) - (T3[1][1]) * (T3[2][0])) / d, l2 = ((T3[2][0]) * (T3[0][1]) - (T3[2][1]) * (T3[0][0])) / d, l3 = 1 - l1 - l2;
+        var l1 = ((T3[1][0] - SX) * (T3[2][1] - SY) - (T3[1][1] - SY) * (T3[2][0] - SX)) / d, l2 = ((T3[2][0] - SX) * (T3[0][1] - SY) - (T3[2][1] - SY) * (T3[0][0] - SX)) / d, l3 = 1 - l1 - l2;
         if (l1 < -1e-6 || l2 < -1e-6 || l3 < -1e-6) return;
         var z = l1 * T3[0][2] + l2 * T3[1][2] + l3 * T3[2][2];
         if (Math.abs(z) < 1.5 && z > best) { best = z; seed = q3; }
@@ -2996,7 +3058,7 @@ var G = (function () {
     rectPts: rectPts, circlePts: circlePts, roundRectPts: roundRectPts, transformPts: transformPts,
     Mesh: Mesh, threeMFPlates: threeMFPlates, simplifyMesh: simplifyMesh, extrude: extrude, box: box, xCylinder: xCylinder, checkClosed: checkClosed, signedVolume: signedVolume,
     plainPart: plainPart, inlayParts: inlayParts, hingeBox: hingeBox, hingeBoxParams: hingeBoxParams, lidRotate: lidRotate,
-    traceMask: traceMask, strokeRegions: strokeRegions, patternRegions: patternRegions, PATTERNS: PATTERNS, holeRegions: holeRegions, HOLE_PATTERNS: HOLE_PATTERNS, unionRegions: unionRegions, layeredPart: layeredPart, meshAndPrism: meshAndPrism, clipMeshAxis: clipMeshAxis, cutRegion: cutRegion, connFrame: connFrame, placeMesh: placeMesh, hingeParts: hingeParts, dovetailShapes: dovetailShapes, rayMesh: rayMesh, surfaceFrame: surfaceFrame, surfaceInlay: surfaceInlay, surfaceInlayWrap: surfaceInlayWrap, localCut: localCut, closeTJunctions: closeTJunctions, boxCut: boxCut, projectedInlay: projectedInlay, imprintInlay: imprintInlay, closedByIndex: closedByIndex, aroundInfo: aroundInfo, surfaceInlayAround: surfaceInlayAround, thruAround: thruAround, decodePaint: decodePaint, encodePaint: encodePaint, subdivideX: subdivideX, toFrame: toFrame, fromFrame: fromFrame, parseSTL: parseSTL, parse3MF: parse3MF, readZip: readZip, inflateRaw: inflateRaw, silhouette: silhouette, sliceMesh: sliceMesh, clipMesh: clipMesh, clipToPlate: clipToPlate, cutMesh: cutMesh, meshFlipWinding: meshFlipWinding, insetRegion: insetRegion, insetLevels: insetLevels, outsetRegion: outsetRegion, threadedJar: threadedJar, lathe: lathe, loft: loft, resampleRing: resampleRing, alignRing: alignRing, cupSolid: cupSolid, edgeSlabs: edgeSlabs, isConvex: isConvex, stlBinary: stlBinary, threeMF: threeMF, zip: zip, crc32: crc32
+    traceMask: traceMask, strokeRegions: strokeRegions, patternRegions: patternRegions, PATTERNS: PATTERNS, holeRegions: holeRegions, HOLE_PATTERNS: HOLE_PATTERNS, unionRegions: unionRegions, layerRegions: layerRegions, topColorRegions: topColorRegions, setInlaySeed: setInlaySeed, layeredPart: layeredPart, meshAndPrism: meshAndPrism, clipMeshAxis: clipMeshAxis, cutRegion: cutRegion, connFrame: connFrame, placeMesh: placeMesh, hingeParts: hingeParts, dovetailShapes: dovetailShapes, rayMesh: rayMesh, surfaceFrame: surfaceFrame, surfaceInlay: surfaceInlay, surfaceInlayWrap: surfaceInlayWrap, localCut: localCut, closeTJunctions: closeTJunctions, boxCut: boxCut, projectedInlay: projectedInlay, imprintInlay: imprintInlay, closedByIndex: closedByIndex, aroundInfo: aroundInfo, surfaceInlayAround: surfaceInlayAround, thruAround: thruAround, decodePaint: decodePaint, encodePaint: encodePaint, subdivideX: subdivideX, toFrame: toFrame, fromFrame: fromFrame, parseSTL: parseSTL, parse3MF: parse3MF, readZip: readZip, inflateRaw: inflateRaw, silhouette: silhouette, sliceMesh: sliceMesh, clipMesh: clipMesh, clipToPlate: clipToPlate, cutMesh: cutMesh, meshFlipWinding: meshFlipWinding, insetRegion: insetRegion, insetLevels: insetLevels, outsetRegion: outsetRegion, threadedJar: threadedJar, lathe: lathe, loft: loft, resampleRing: resampleRing, alignRing: alignRing, cupSolid: cupSolid, edgeSlabs: edgeSlabs, isConvex: isConvex, stlBinary: stlBinary, threeMF: threeMF, zip: zip, crc32: crc32
   };
 })();
 if (typeof module !== 'undefined') module.exports = G;
@@ -3179,6 +3241,11 @@ Viewer.prototype.pick = function (x, y) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   return px[0] + px[1] * 256;
 };
+/* is this canvas point over the build plate (as drawn)? */
+Viewer.prototype.overBed = function (x, y) {
+  var p = this.rayPlaneZ(x, y, 0), b = [this.bedSize || 256, this.bedDepth || this.bedSize || 256];
+  return !!p && Math.abs(p[0] - this.off[0]) <= b[0] / 2 && Math.abs(p[1] - this.off[1]) <= b[1] / 2;
+};
 /* world point -> canvas CSS px */
 Viewer.prototype.project = function (x, y, z) {
   var m = this._mvp().mvp, p = [x - this.off[0], y - this.off[1], z, 1], o = [0, 0, 0, 0];
@@ -3253,20 +3320,25 @@ Viewer.prototype.draw = function () {
   }
 };
 Viewer.prototype._controls = function () {
-  var self = this, c = this.canvas, pts = new Map(), last = null, captured = null, travel = 0;
+  var self = this, c = this.canvas, pts = new Map(), last = null, captured = null, travel = 0, capXY = [0, 0];
   c.style.touchAction = 'none';
   function loc(e) { var r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
   c.addEventListener('pointerdown', function (e) {
     try { c.setPointerCapture(e.pointerId); } catch (x) { }
-    if (pts.size === 0 && e.button === 0 && self.hooks && self.hooks.down) {
+    if (pts.size === 0 && captured == null && e.button === 0 && self.hooks && self.hooks.down) {
       var l = loc(e);
-      if (self.hooks.down(e, l[0], l[1])) { captured = e.pointerId; return; }
+      if (self.hooks.down(e, l[0], l[1])) { captured = e.pointerId; capXY = [e.clientX, e.clientY]; return; }
     }
-    if (captured != null) return;
+    if (captured != null) {
+      // a second finger while a box is being drawn: drop the box and let both fingers move the view
+      if (e.pointerType === 'touch' && self.hooks && self.hooks.cancel && self.hooks.cancel()) {
+        pts.set(captured, { x: capXY[0], y: capXY[1], b: 0 }); captured = null;
+      } else return;
+    }
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY, b: e.button }); last = null; travel = 0;
   });
   c.addEventListener('pointermove', function (e) {
-    if (captured === e.pointerId) { var l = loc(e); self.hooks.move(e, l[0], l[1]); return; }
+    if (captured === e.pointerId) { capXY = [e.clientX, e.clientY]; var l = loc(e); self.hooks.move(e, l[0], l[1]); return; }
     if (!pts.has(e.pointerId)) return;
     travel += Math.abs(e.clientX - pts.get(e.pointerId).x) + Math.abs(e.clientY - pts.get(e.pointerId).y);
     var p = pts.get(e.pointerId), dx = e.clientX - p.x, dy = e.clientY - p.y;
@@ -3332,7 +3404,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.36';
+  var VERSION = '1.37';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -3956,10 +4028,147 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     var f = function (p) { return [cx + (p[0] - b.cx) * k, cy - (p[1] - b.cy) * k]; };
     return regs.map(function (r) { return { outer: r.outer.map(f), holes: r.holes.map(function (hh) { return hh.map(f); }) }; });
   }
+  /* ---------- color trace: the picture boiled down to a few flat colors, one filament each ---------- */
+  function hex2(c) { c = (c || '#000').replace('#', ''); if (c.length === 3) c = c.replace(/./g, '$&$&'); var n = parseInt(c, 16) || 0; return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+  function rgbHex(c) { return '#' + c.map(function (v) { return ('0' + Math.round(v).toString(16)).slice(-2); }).join('').toUpperCase(); }
+  function colDist(a, b) { var r = (a[0] + b[0]) / 2, dr = a[0] - b[0], dg = a[1] - b[1], db = a[2] - b[2]; return Math.sqrt((2 + r / 256) * dr * dr + 4 * dg * dg + (2 + (255 - r) / 256) * db * db); }
+  function quantize(t) { // k-means on the picture's colors -> {pal: [[r,g,b]], lab: Uint8Array (255 = left out)}
+    var n = t.cw * t.ch, rgb = t.rgb, k = t.ncol, sample = [], step = Math.max(1, Math.floor(n / 30000)), alpha = t.calpha;
+    var px = function (i) { return [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]]; };
+    // learn the colors from flat areas only: the soft blend along every edge would otherwise count as colors of its own
+    var Wd = t.cw, flat = function (i) { var c = px(i), x = i % Wd; return [i - 1, i + 1, i - Wd, i + Wd].every(function (j) { return j < 0 || j >= n || (j === i - 1 && x === 0) || (j === i + 1 && x === Wd - 1) || colDist(c, px(j)) < 24; }); };
+    for (var i = 0; i < n; i += step) if (alpha[i] && flat(i)) sample.push(i);
+    if (sample.length < 200) { sample = []; for (i = 0; i < n; i += step) if (alpha[i]) sample.push(i); }
+    if (!sample.length) return { pal: [], lab: new Uint8Array(n).fill(255) };
+    // start from the most common color, then keep adding the color farthest from those picked
+    var pal = [px(sample[Math.floor(sample.length / 2)])], dmin = sample.map(function (i) { return colDist(px(i), pal[0]); });
+    while (pal.length < k) { var bi = 0; for (var j = 1; j < sample.length; j++) if (dmin[j] > dmin[bi]) bi = j; if (dmin[bi] < 1) break; pal.push(px(sample[bi])); sample.forEach(function (i, j2) { dmin[j2] = Math.min(dmin[j2], colDist(px(i), pal[pal.length - 1])); }); }
+    var near = function (c) { var b = 0, bd = Infinity; for (var q = 0; q < pal.length; q++) { var dd = colDist(c, pal[q]); if (dd < bd) { bd = dd; b = q; } } return b; };
+    for (var it = 0; it < 12; it++) {
+      var sum = pal.map(function () { return [0, 0, 0, 0]; });
+      sample.forEach(function (i) { var c = px(i), q = near(c); sum[q][0] += c[0]; sum[q][1] += c[1]; sum[q][2] += c[2]; sum[q][3]++; });
+      var moved = 0; pal = pal.map(function (p, q) { if (!sum[q][3]) return p; var np = [sum[q][0] / sum[q][3], sum[q][1] / sum[q][3], sum[q][2] / sum[q][3]]; moved += colDist(p, np); return np; });
+      if (moved < 1) break;
+    }
+    var lab = new Uint8Array(n);
+    for (i = 0; i < n; i++) lab[i] = alpha[i] ? near(px(i)) : 255;
+    // soft edge pixels (a blend of two colors) take the color of a flat neighbour they're closest to, so a red-to-white
+    // edge doesn't leave a thin orange line around everything
+    var isFlat = new Uint8Array(n); for (i = 0; i < n; i++) if (alpha[i] && flat(i)) isFlat[i] = 1;
+    var lab2 = new Uint8Array(lab);
+    for (i = 0; i < n; i++) {
+      if (isFlat[i] || lab[i] === 255) continue;
+      var x0 = i % Wd, y0 = (i / Wd) | 0, c0 = px(i), bl = -1, bdd = Infinity;
+      for (var oy0 = -2; oy0 <= 2; oy0++) for (var ox0 = -2; ox0 <= 2; ox0++) {
+        var xx0 = x0 + ox0, yy0 = y0 + oy0; if (xx0 < 0 || yy0 < 0 || xx0 >= Wd || yy0 * Wd >= n) continue;
+        var j0 = yy0 * Wd + xx0; if (!isFlat[j0]) continue;
+        var dd0 = colDist(c0, pal[lab[j0]]); if (dd0 < bdd) { bdd = dd0; bl = lab[j0]; }
+      }
+      if (bl >= 0) lab2[i] = bl;
+    }
+    lab = lab2;
+    // smooth out single stray pixels (keeps edges, removes speckle)
+    var out = new Uint8Array(lab), W = t.cw, H = t.ch;
+    for (var y = 1; y < H - 1; y++) for (var x = 1; x < W - 1; x++) {
+      var cnt = {}, best = lab[y * W + x], bc = 0;
+      for (var oy = -1; oy <= 1; oy++) for (var ox = -1; ox <= 1; ox++) { var L = lab[(y + oy) * W + x + ox]; cnt[L] = (cnt[L] || 0) + 1; if (cnt[L] > bc) { bc = cnt[L]; best = L; } }
+      if (bc >= 5) out[y * W + x] = +best;
+    }
+    return { pal: pal, lab: out };
+  }
+  function runColorTrace(t) {
+    var Q = quantize(t), n = t.cw * t.ch, W = t.cw, H = t.ch, area = Q.pal.map(function () { return 0; }), edge = Q.pal.map(function () { return 0; });
+    for (var i = 0; i < n; i++) { var L = Q.lab[i]; if (L === 255) continue; area[L]++; var x = i % W, y = (i / W) | 0; if (x === 0 || y === 0 || x === W - 1 || y === H - 1) edge[L]++; }
+    var bg = -1; edge.forEach(function (e, q) { if (e > (bg < 0 ? 0 : edge[bg])) bg = q; });
+    // a background only counts when it really runs around the edge
+    if (bg >= 0 && edge[bg] < (2 * (W + H)) * 0.5) bg = -1;
+    // colors with too little of their own (like the soft edge between two colors) join the nearest color that stays
+    if (t.nobg && bg >= 0) { // only the part of it that touches the edge is background; the same color inside (a shine, an eye) stays
+      var BGL = Q.pal.length, stack = [], seen = new Uint8Array(n);
+      for (i = 0; i < n; i++) { var xe = i % W, ye = (i / W) | 0; if ((xe === 0 || ye === 0 || xe === W - 1 || ye === H - 1) && Q.lab[i] === bg) { seen[i] = 1; stack.push(i); } }
+      while (stack.length) { var c5 = stack.pop(); Q.lab[c5] = 255; var xc = c5 % W;
+        if (xc > 0 && !seen[c5 - 1] && Q.lab[c5 - 1] === bg) { seen[c5 - 1] = 1; stack.push(c5 - 1); }
+        if (xc < W - 1 && !seen[c5 + 1] && Q.lab[c5 + 1] === bg) { seen[c5 + 1] = 1; stack.push(c5 + 1); }
+        if (c5 >= W && !seen[c5 - W] && Q.lab[c5 - W] === bg) { seen[c5 - W] = 1; stack.push(c5 - W); }
+        if (c5 < n - W && !seen[c5 + W] && Q.lab[c5 + W] === bg) { seen[c5 + W] = 1; stack.push(c5 + W); } }
+      // the same color inside: a hole if it sits in a different color (the middle of an "o", inside a ribbon loop);
+      // part of what's around it if that is a close color (a white glint in a pale shine). "Keep" keeps them all.
+      if (!t.keepIn) {
+        var comp = new Int32Array(n).fill(-1), nc = 0;
+        for (i = 0; i < n; i++) {
+          if (Q.lab[i] !== bg || comp[i] >= 0) continue;
+          var px5 = [i], cnt5 = {}; comp[i] = nc;
+          for (var h5 = 0; h5 < px5.length; h5++) { var c6 = px5[h5], xc6 = c6 % W;
+            [xc6 > 0 ? c6 - 1 : -1, xc6 < W - 1 ? c6 + 1 : -1, c6 - W, c6 + W].forEach(function (j6) {
+              if (j6 < 0 || j6 >= n) return; var L6 = Q.lab[j6];
+              if (L6 === bg) { if (comp[j6] < 0) { comp[j6] = nc; px5.push(j6); } } else if (L6 !== 255) cnt5[L6] = (cnt5[L6] || 0) + 1;
+            }); }
+          var bestL = -1, bc6 = 0; Object.keys(cnt5).forEach(function (k6) { if (cnt5[k6] > bc6) { bc6 = cnt5[k6]; bestL = +k6; } });
+          var into = bestL >= 0 && colDist(Q.pal[bestL], Q.pal[bg]) < 90 ? bestL : 255;
+          px5.forEach(function (j7) { Q.lab[j7] = into; }); nc++;
+        }
+      }
+      area = Q.pal.map(function () { return 0; }); for (i = 0; i < n; i++) if (Q.lab[i] !== 255) area[Q.lab[i]]++;
+    }
+    var keep = Q.pal.map(function (p, q) { return q; }).filter(function (q) { return area[q] > n * 0.0008; });
+    keep.sort(function (a, b) { return area[b] - area[a]; }); // biggest first, so smaller colors sit over it
+    var to = Q.pal.map(function (p, q) {
+      if (keep.indexOf(q) >= 0) return q;
+      var bq = 255, bd = Infinity; keep.forEach(function (k2) { var dd = colDist(p, Q.pal[k2]); if (dd < bd) { bd = dd; bq = k2; } }); return bq;
+    });
+    for (i = 0; i < n; i++) if (Q.lab[i] !== 255) Q.lab[i] = to[Q.lab[i]];
+    // each color's piece is its own area, reaching 1 pixel over the bigger colors around it (it sits on top of them and
+    // cuts them), so neighbours meet with no gaps and no two outlines lie exactly on each other. Bigger colors never reach
+    // into smaller ones, so they can't bridge across a thin letter and join up with the middle of an "o".
+    var rank = new Int16Array(256).fill(-1); keep.forEach(function (q, a4) { rank[q] = a4; });
+    var masks = keep.map(function (q, a4) {
+      var m = new Uint8Array(n), tmp = new Uint8Array(n), dil = new Uint8Array(n), x2, y2, i3;
+      for (i3 = 0; i3 < n; i3++) if (Q.lab[i3] === q) m[i3] = 1;
+      for (y2 = 0; y2 < H; y2++) for (x2 = 0; x2 < W; x2++) { i3 = y2 * W + x2; tmp[i3] = m[i3] || (x2 > 0 && m[i3 - 1]) || (x2 < W - 1 && m[i3 + 1]) ? 1 : 0; }
+      for (y2 = 0; y2 < H; y2++) for (x2 = 0; x2 < W; x2++) { i3 = y2 * W + x2; dil[i3] = tmp[i3] || (y2 > 0 && tmp[i3 - W]) || (y2 < H - 1 && tmp[i3 + W]) ? 1 : 0; }
+      for (i3 = 0; i3 < n; i3++) { var L3 = Q.lab[i3]; if (!m[i3] && dil[i3] && L3 !== 255 && rank[L3] >= 0 && rank[L3] < a4) m[i3] = 1; }
+      return m;
+    });
+    var allRegs = masks.map(function (m) { return G.traceMask(m, W, H, { tol: 0.8, minArea: Math.max(10, n * 0.00012) }); });
+    var hasR = allRegs.map(function (r) { return r.length > 0; }); // too thin to trace on its own: it's already inside the bigger colors
+    keep = keep.filter(function (q, a3) { return hasR[a3]; }); allRegs = allRegs.filter(function (r, a3) { return hasR[a3]; });
+    // filament slots: put back any slots this trace added last time, then match each color
+    var usedElsewhere = S.shapes.some(function (s) { return t.ids.indexOf(s.id) < 0 && filOf(s) > t.fil0; });
+    if (!usedElsewhere && S.filaments.length > t.fil0) S.filaments.length = t.fil0;
+    var fils = keep.map(function (q) {
+      var key = rgbHex(Q.pal[q]);
+      if (t.pick[key]) return Math.min(t.pick[key], S.filaments.length + 1);
+      var bi = -1, bd = Infinity; S.filaments.forEach(function (f, j) { var dd = colDist(hex2(f), Q.pal[q]); if (dd < bd) { bd = dd; bi = j; } });
+      if (bd < 45 || S.filaments.length >= 9) return bi + 1;
+      S.filaments.push(key); return S.filaments.length;
+    });
+    var outs = []; allRegs.forEach(function (rr) { rr.forEach(function (r) { outs.push(r.outer); }); });
+    var b = G.bbox(outs.length ? outs : [[[0, 0], [W, H]]]);
+    var k = t.width / Math.max(1e-6, b.w), f = function (p) { return [t.cx + (p[0] - b.cx) * k, t.cy - (p[1] - b.cy) * k]; };
+    var gid = keep.length > 1 || (allRegs[0] || []).length > 1 ? (Date.now() % 1000000000) + 11 : null;
+    if (gid) S.groupNames[gid] = 'Color trace';
+    t.ids = []; t.cols = [];
+    var pcs = [];
+    keep.forEach(function (q, a) {
+      t.cols.push({ hex: rgbHex(Q.pal[q]), fil: fils[a], area: area[q] / n });
+      allRegs[a].forEach(function (r) { if (pcs.length < 400) pcs.push({ r: r, a: a, d: 0 }); });
+    });
+    // a piece sitting inside another piece's outline (a lake in a continent, the middle of an "o") goes after it,
+    // so it sits on top: a piece on top cuts the ones below it by its outline
+    pcs.forEach(function (P) { var p0 = P.r.outer[0]; pcs.forEach(function (O) { if (O !== P && G.pointInPoly(p0[0] + 0.013, p0[1] + 0.017, O.r.outer) && Math.abs(G.polyArea(O.r.outer)) > Math.abs(G.polyArea(P.r.outer))) P.d++; }); });
+    pcs.map(function (P, i) { P.i = i; return P; }).sort(function (x, y) { return (x.d - y.d) || (x.i - y.i); }).forEach(function (P) {
+      var r = P.r, sh = { id: S.nextId++, kind: 'trace', raw: r.outer.map(f), holes: r.holes.map(function (hh) { return hh.map(f); }), smooth: 0, role: 'solid', z: 0, h: S.T, through: true, fil: fils[P.a] };
+      if (gid) sh.grp = gid; addObj(sh); t.ids.push(sh.id);
+    });
+    S.sel = t.ids[0] || null; S.multi = gid ? t.ids.slice() : [];
+    changed(true);
+    if (!t.ids.length) toast('No colors found to trace.');
+  }
   function runTrace() {
     var t = traceSess; if (!t) return;
     snapshot();
     S.shapes = S.shapes.filter(function (s) { return t.ids.indexOf(s.id) < 0; });
+    if (t.colors && t.rgb) return runColorTrace(t);
     var mask = new Uint8Array(t.w * t.h);
     for (var i = 0; i < mask.length; i++) { var dark = t.gray[i] <= t.thr; mask[i] = (t.inv ? !dark : dark) && t.alpha[i] > 40 ? 1 : 0; }
     var regs = pxToMm(regionsFromMask(mask, t.w, t.h, 0.8), t.w, t.h, t.width, t.cx, t.cy);
@@ -4148,8 +4357,13 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       var cx2 = cv.getContext('2d'); cx2.fillStyle = '#fff'; cx2.fillRect(0, 0, w, h); cx2.drawImage(img, 0, 0, w, h);
       var d = cx2.getImageData(0, 0, w, h).data, gray = new Uint8Array(w * h), alpha = new Uint8Array(w * h);
       for (var i = 0; i < w * h; i++) { gray[i] = Math.round(d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11); alpha[i] = 255; }
+      // the color trace looks closer (small lettering needs the pixels), and leaves see-through parts out
+      var kc = Math.min(1, 1000 / Math.max(img.width, img.height)), cw = Math.max(8, Math.round(img.width * kc)), ch = Math.max(8, Math.round(img.height * kc));
+      var cvc = document.createElement('canvas'); cvc.width = cw; cvc.height = ch; var cxc = cvc.getContext('2d'); cxc.drawImage(img, 0, 0, cw, ch);
+      var dc = cxc.getImageData(0, 0, cw, ch).data, rgb = new Uint8Array(cw * ch * 3), calpha = new Uint8Array(cw * ch);
+      for (i = 0; i < cw * ch; i++) { rgb[i * 3] = dc[i * 4]; rgb[i * 3 + 1] = dc[i * 4 + 1]; rgb[i * 3 + 2] = dc[i * 4 + 2]; calpha[i] = dc[i * 4 + 3] < 128 ? 0 : 255; }
       var c = toW(c2.clientWidth / 2, c2.clientHeight / 2);
-      traceSess = { gray: gray, alpha: alpha, w: w, h: h, thr: Math.max(5, Math.min(250, otsu(gray) < 20 ? 128 : otsu(gray))), inv: false, width: 80, cx: c[0], cy: c[1], ids: [] };
+      traceSess = { gray: gray, alpha: alpha, rgb: rgb, calpha: calpha, cw: cw, ch: ch, w: w, h: h, thr: Math.max(5, Math.min(250, otsu(gray) < 20 ? 128 : otsu(gray))), inv: false, width: 80, cx: c[0], cy: c[1], ids: [], colors: false, ncol: 4, nobg: true, keepIn: false, fil0: S.filaments.length, pick: {} };
       URL.revokeObjectURL(url);
       runTrace();
     };
@@ -4424,33 +4638,37 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   /* a drawing made of several colors (a combined object or a group): what each color shows from above. Pieces that sit
      higher cover the ones under them, like looking down on the real thing. [] when it has only one color. */
   function colorLayers(items, f) {
-    items = items.filter(function (x) { return x.kind !== 'decal' && x.kind !== 'conn' && x.kind !== 'mesh' && x.role !== 'hole'; });
-    var cols = {}; items.forEach(function (x) { cols[filOf(x)] = 1; });
-    if (Object.keys(cols).length < 2) return [];
-    var cut = items.filter(function (x) { return x.role === 'hole'; }).map(outline), top = function (x) { return (x.z || 0) + (x.h || 0); };
-    var byFil = {};
+    var top = function (x) { return (x.z || 0) + (x.h || 0); }, list = [];
     items.forEach(function (x) {
-      var above = items.filter(function (y) { return y !== x && top(y) > top(x) + 1e-6 && filOf(y) !== filOf(x); }).map(outline);
-      var vis = above.length ? G.unionRegions([{ outer: outline(x), holes: x.holes || [] }], above) : [{ outer: outline(x), holes: x.holes || [] }];
-      (byFil[filOf(x)] = byFil[filOf(x)] || []).push.apply(byFil[filOf(x)], vis);
+      if (x.kind === 'conn' || x.role === 'hole' || x.kind === 'mesh') return;
+      if (x.kind === 'decal') { // an inlay on top of one of the pieces: it shows on that piece's top
+        var tg = items.filter(function (y) { return y.id === x.target; })[0], F = x.F;
+        if (!tg || !F || Math.abs(F.n[2]) < 0.9) return;
+        var w = function (p) { return [F.o[0] + p[0] * F.r[0] + p[1] * F.u[0], F.o[1] + p[0] * F.r[1] + p[1] * F.u[1]]; };
+        var rg = decalRegions(x).map(function (r) { return { outer: r.outer.map(w), holes: (r.holes || []).map(function (hh) { return hh.map(w); }) }; });
+        if (rg.length) list.push({ regs: rg, fil: Math.min(Math.max(1, x.fil || 2), S.filaments.length), top: top(tg) + 0.01 });
+        return;
+      }
+      list.push({ regs: [{ outer: outline(x), holes: x.holes || [] }], fil: filOf(x), top: top(x) });
     });
-    var out = [];
-    Object.keys(byFil).forEach(function (k) {
-      var rg = byFil[k].length > 1 ? G.unionRegions(byFil[k], []) : byFil[k];
-      rg = rg.filter(function (r) { return r.outer && r.outer.length > 2; });
-      if (!rg.length) return;
+    var cols = {}; list.forEach(function (x) { cols[x.fil] = 1; });
+    if (Object.keys(cols).length < 2) return [];
+    list.forEach(function (x, i) { x.i = i; });
+    list.sort(function (a, b) { return a.top - b.top || a.i - b.i; });
+    var tops = {}; list.forEach(function (x) { tops[x.fil] = Math.max(tops[x.fil] || -1e9, x.top); });
+    var out = G.layerRegions(list.map(function (x) { return { regs: x.regs, label: x.fil }; })).map(function (L) {
+      var rg = L.regs;
       if (f) rg = rg.map(function (r) { return { outer: r.outer.map(f), holes: (r.holes || []).map(function (h) { return h.map(f); }) }; });
-      out.push({ fil: +k, regs: rg, top: Math.max.apply(null, items.filter(function (x) { return filOf(x) === +k; }).map(top)), area: rg.reduce(function (a, r) { return a + Math.abs(G.polyArea(r.outer)); }, 0) });
+      return { fil: L.label, regs: rg, top: tops[L.label], area: rg.reduce(function (a, r) { return a + Math.abs(G.polyArea(r.outer)); }, 0) };
     });
     return out.length > 1 ? out : [];
   }
-  function shapeColorLayers(s) {
+  function shapeColorLayers(s) { // a model with several colors (a combined object, a painted import): its colors from above
     if (!s || s.kind !== 'mesh') return [];
-    var flat = (s.orig || []).filter(function (x) { return x.kind !== 'decal' && x.kind !== 'conn'; });
-    if (!flat.length || flat.some(function (x) { return x.kind === 'mesh'; })) return [];
-    var b = meshOf(s).bounds(), o = s.origBox || b, ow = (o[3] - o[0]) || 1, oh = (o[4] - o[1]) || 1;
-    var kx = (b[3] - b[0]) / ow, ky = (b[4] - b[1]) / oh, ocx = (o[0] + o[3]) / 2, ocy = (o[1] + o[4]) / 2, ncx = (b[0] + b[3]) / 2, ncy = (b[1] + b[4]) / 2;
-    return colorLayers(flat, function (p) { return [ncx + (p[0] - ocx) * kx, ncy + (p[1] - ocy) * ky]; });
+    var m = meshOf(s), fc = m.fc || (s.mesh && s.mesh.fc);
+    if (!fc || !fc.length) return [];
+    var out = G.topColorRegions(m, fc, filOf(s)).map(function (L) { return { fil: Math.min(Math.max(1, L.label), S.filaments.length), regs: L.regs, top: L.top, area: L.regs.reduce(function (a, r) { return a + Math.abs(G.polyArea(r.outer)); }, 0) }; });
+    return out.length > 1 ? out : [];
   }
   /* sizes several sets of regions the same way normRegions sizes their union */
   function normLayers(layers, all) {
@@ -5457,11 +5675,27 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     }
     return placeRegions(d, d.src === 'shape' ? (d.regs || []) : textRegionsNorm(d.text || '', d.font));
   }
+  /* a point surely inside the biggest of these regions (not in one of its holes) */
+  function insidePoint(regs) {
+    var best = null, ba = -1; regs.forEach(function (r) { var a = Math.abs(G.polyArea(r.outer)); if (a > ba) { ba = a; best = r; } });
+    if (!best) return null;
+    var rings = [best.outer].concat(best.holes || []), bb = G.bbox([best.outer]);
+    for (var t = 0.5, k = 0; k < 9; k++, t = 0.5 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.1) {
+      var y = bb.minY + (bb.maxY - bb.minY) * t, xs = [];
+      rings.forEach(function (ring) { for (var i = 0; i < ring.length; i++) { var p = ring[i], q = ring[(i + 1) % ring.length]; if ((p[1] > y) !== (q[1] > y)) xs.push(p[0] + (y - p[1]) * (q[0] - p[0]) / (q[1] - p[1])); } });
+      xs.sort(function (a, b) { return a - b; });
+      var wb = 0, xb = null; for (var j = 0; j + 1 < xs.length; j += 2) if (xs[j + 1] - xs[j] > wb) { wb = xs[j + 1] - xs[j]; xb = (xs[j] + xs[j + 1]) / 2; }
+      if (xb != null) return [xb, y];
+    }
+    return null;
+  }
   /* the colors of a many-color drawing to lay in, each as its own inlay in its own filament: [{fil, regs}], or null */
   function decalColorLayers(d) {
     if (d.src !== 'shape' || !d.layers2 || !d.layers2.length || d.oneColor) return null;
     var L = d.layers2.slice();
     if (d.noBack) { var bi = 0; L.forEach(function (x, i) { if (x.top < L[bi].top - 1e-6 || (Math.abs(x.top - L[bi].top) < 1e-6 && x.area > L[bi].area)) bi = i; }); L.splice(bi, 1); }
+    // lay the top-most (then smallest) colors in first: a later color's pocket can't then cut them off from the surface
+    L.sort(function (a, b) { return (b.top - a.top) || (a.area - b.area); });
     return L.map(function (x) { return { fil: Math.min(Math.max(1, x.fil), S.filaments.length), regs: placeRegions(d, x.regs) }; });
   }
   function placeRegions(d, src) {
@@ -5503,7 +5737,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
             if (!L.regs.length) return;
             if (L.fil === tf && (d.mode || 'flush') === 'flush') return; // same color as the object, flush: nothing to change
             var dl = Object.assign({}, d, { id: d.id + '#' + L.fil, fil: L.fil });
-            var rl = decalCached(by[tf], dl, L.regs);
+            G.setInlaySeed(insidePoint(L.regs));
+            var rl; try { rl = decalCached(by[tf], dl, L.regs); } finally { G.setInlaySeed(null); }
             by[tf] = rl.target;
             if (rl.inlay.f.length) { add.push([L.fil, rl.inlay]); all.append(rl.inlay); }
           });
@@ -5855,6 +6090,49 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     return 'Measured ' + fmt(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), 1) + ' mm  (X ' + fmt(Math.abs(b[0] - a[0]), 1) + ', Y ' + fmt(Math.abs(b[1] - a[1]), 1) + ', Z ' + fmt(Math.abs(b[2] - a[2]), 1) + ') · tap to measure again';
   }
   var drag3 = null;
+  /* box select in 3D: with the Select tool (or Ctrl held), drag across empty space; every object wholly inside the box
+     is picked. A combined object counts only when all of it is inside. Shift or "Select more" adds to what's picked. */
+  var box3 = null;
+  function boxStart(e, x, y) {
+    var c = viewer.canvas, el = document.createElement('div');
+    el.className = 'box3';
+    el.style.cssText = 'position:absolute;pointer-events:none;border:1.5px dashed #f59e42;background:rgba(245,158,66,.12);border-radius:2px;display:none;z-index:5';
+    c.parentElement.appendChild(el);
+    box3 = { x0: x, y0: y, x1: x, y1: y, add: !!(e.shiftKey || S.multiMode), el: el };
+    return true;
+  }
+  function boxMove(x, y) {
+    box3.x1 = x; box3.y1 = y;
+    var c = viewer.canvas, ox = c.offsetLeft, oy = c.offsetTop, st = box3.el.style;
+    st.display = 'block';
+    st.left = (ox + Math.min(box3.x0, x)) + 'px'; st.top = (oy + Math.min(box3.y0, y)) + 'px';
+    st.width = Math.abs(x - box3.x0) + 'px'; st.height = Math.abs(y - box3.y0) + 'px';
+  }
+  function boxInside(s, bx) { // the whole object (all 8 corners of its box) on screen inside the drawn box
+    var b = shapeBox(s), z0 = s.kind === 'mesh' ? s.z || 0 : (s.z || 0), z1 = s.kind === 'mesh' ? z0 + (s.h || 0) : z0 + (s.h || S.T);
+    if (s.role === 'hole' && s.through !== false) { var zr = sceneZ(); z0 = zr[0]; z1 = zr[1]; }
+    for (var i = 0; i < 8; i++) {
+      var p = viewer.project(i & 1 ? b.maxX : b.minX, i & 2 ? b.maxY : b.minY, i & 4 ? z1 : z0);
+      if (!(p[0] >= bx[0] && p[0] <= bx[2] && p[1] >= bx[1] && p[1] <= bx[3])) return false;
+    }
+    return true;
+  }
+  function boxEnd() {
+    var B = box3; box3 = null; if (B.el.parentElement) B.el.parentElement.removeChild(B.el);
+    if (Math.abs(B.x1 - B.x0) < 6 && Math.abs(B.y1 - B.y0) < 6) { // just a tap on empty space
+      if (!B.add && S.sel) { selectShape(null); renderPanel(); draw3d(true); }
+      return;
+    }
+    var bx = [Math.min(B.x0, B.x1), Math.min(B.y0, B.y1), Math.max(B.x0, B.x1), Math.max(B.y0, B.y1)];
+    var inside = GS().filter(function (o) { return boxInside(o, bx); });
+    // a combined object only when every piece of it is inside
+    var ids = inside.filter(function (o) { return groupMembers(o).every(function (m) { return inside.indexOf(m) >= 0; }); }).map(function (o) { return o.id; });
+    if (B.add) selList().forEach(function (o) { if (ids.indexOf(o.id) < 0) ids.push(o.id); });
+    S.hingeAngle = 0; S.cut = null;
+    S.sel = ids.length ? ids[ids.length - 1] : null; S.multi = ids.length > 1 ? ids : [];
+    renderPanel(); draw3d(true);
+    toast(ids.length ? (ids.length === 1 ? '1 object picked.' : ids.length + ' objects picked.') : 'Nothing wholly inside the box.');
+  }
   viewer.onCamEnd = function () { if (gzTarget()) draw3d(true); };
   viewer.hooks = {
     down: function (e, x, y) {
@@ -5869,6 +6147,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       if (id >= 60001 && id <= 60010) return gzStart(id, x, y);
       if (id === DGZ.size || id === DGZ.ring) { var dsel = decalSel(); return dsel ? decStart(id === DGZ.size ? 'size' : 'ring', dsel, x, y) : false; }
       var s = shapeById(id);
+      if (!s && (S.tool === 'select' || e.ctrlKey || e.metaKey) && viewer.overBed(x, y)) return boxStart(e, x, y); // off the plate: turn the view as usual
       if (!s) return false;
       if ((e.shiftKey || S.multiMode) && s.kind !== 'decal' && s.kind !== 'conn') { selectShape(s, true); renderPanel(); draw3d(true); return true; }
       if (!isSelected(id)) { if (s.kind === 'decal' || s.kind === 'conn') { S.sel = id; S.multi = []; } else selectShape(s); S.cut = null; renderPanel(); }
@@ -5883,6 +6162,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     },
     move: function (e, x, y) {
       if (meas3Drag && meas3) { var mq = surfacePoint(x, y); if (mq && Math.hypot(mq[0] - meas3.a[0], mq[1] - meas3.a[1], mq[2] - meas3.a[2]) > viewer.cam.dist * 0.01) { meas3.b = mq; meas3Drag.moved = true; renderHud(); draw3d(true, true); } return; }
+      if (box3) { boxMove(x, y); return; }
       if (decDrag) { decMove(x, y); return; }
       if (gzDrag) { gzMove(x, y); return; }
       if (!drag3) return;
@@ -5895,12 +6175,14 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     },
     up: function () {
       if (meas3Drag) { if (!meas3Drag.moved && meas3) meas3.b = null; meas3Drag = false; renderHud(); draw3d(true); return; }
+      if (box3) { boxEnd(); return; }
       if (decDrag) { decEnd(); return; }
       if (gzDrag) { gzEnd(); return; }
       if (!drag3) { renderHud(); return; }
       if (!drag3.moved) undoStack.pop();
       drag3 = null; changed(true);
     },
+    cancel: function () { if (!box3) return false; if (box3.el.parentElement) box3.el.parentElement.removeChild(box3.el); box3 = null; return true; },
     tap: function () {
       if (S.tab !== 'draw' || !S.view3d || !S.sel || S.multiMode) return;
       selectShape(null); renderPanel(); draw3d(true);
@@ -6896,7 +7178,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   try { openSec = localStorage.getItem('printsketch-open'); } catch (e) { }
   function secKey(h3) { return (h3.childNodes[0] && h3.childNodes[0].textContent || h3.textContent).trim(); }
   function foldSections(P) {
-    var boxes = Array.prototype.filter.call(P.children, function (b) { return b.classList.contains('box') && b.firstElementChild && b.firstElementChild.tagName === 'H3'; });
+    var boxes = Array.prototype.filter.call(P.children, function (b) { return b.classList.contains('box') && !b.classList.contains('tracebox') && b.firstElementChild && b.firstElementChild.tagName === 'H3'; });
     if (!boxes.length) return;
     var keys = boxes.map(function (b) { return secKey(b.firstElementChild); });
     var open = keys.indexOf(openSec) >= 0 ? openSec : (openSec === '-' ? null : (keys.indexOf('Size') >= 0 ? 'Size' : keys[0]));
@@ -6945,6 +7227,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     h += '<h2>' + esc(s.name || kindName) + '</h2>';
     h += '<div class="field"><label class="lbl" for="objname">Name</label><input type="text" id="objname" class="txt" data-name="1" maxlength="40" value="' + esc(s.name || '') + '" placeholder="' + esc(kindName + ' ' + s.id) + '" autocomplete="off"></div>';
     h += '<p class="sub">' + fmt(b.w) + ' × ' + fmt(b.h) + ' mm</p>';
+    if (traceSess && traceSess.ids.indexOf(s.id) >= 0) h += traceControls(); // the picture's settings come first while you're tracing
     var grp = groupOf(s.id);
     if (grp && grp.solidIds.length > 1) h += '<p class="note">Joined with ' + (grp.solidIds.length - 1) + ' other shape' + (grp.solidIds.length > 2 ? 's' : '') + ' it touches, so they save and print as one part.</p>';
     if (isBad(s)) h += '<p class="warn">This outline crosses itself, which can print badly. Try more smoothing or redraw it.</p>';
@@ -7027,7 +7310,6 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     h += saveButtons('Save this part');
     h += '<div class="btns"><button class="ghost" data-act="lib-save">Save to My parts</button></div>';
     h += '<div class="btns"><button class="ghost" data-act="dup">Duplicate</button><button class="danger" data-act="del">Delete</button></div>';
-    if (traceSess && traceSess.ids.indexOf(s.id) >= 0) h += traceControls();
     return h;
   }
   function panelConn(c) {
@@ -7137,6 +7419,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     h += '<p class="sub">' + fmt(b.w) + ' × ' + fmt(b.h) + ' × ' + fmt(b.z1 - b.z0) + ' mm together</p>';
     if (sameGrp) h += '<div class="field"><label class="lbl" for="gname">Group name</label><input type="text" id="gname" class="txt" data-gname="' + g0 + '" maxlength="40" value="' + esc(S.groupNames[g0] || '') + '" placeholder="Group" autocomplete="off"></div>';
     h += '<p class="note">' + list.map(function (s) { return esc(shapeLabel(s).split(' · ')[0]); }).join(', ') + '</p>';
+    if (traceSess && list.some(function (x) { return traceSess.ids.indexOf(x.id) >= 0; })) h += traceControls();
     h += '<div class="btns">' + (sameGrp ? '<button class="ghost" data-act="m-ungroup">Ungroup</button>' + (list.every(function (x) { return x.kind !== 'mesh'; }) ? '<button class="ghost" data-act="m-to-inlay">Use as inlay →</button>' : '') : '<button class="primary" data-act="m-group">Group them</button>') + '</div>';
     if (list.some(function (x) { return x.role !== 'hole'; })) h += '<div class="box"><h3>Combine into one object</h3><p class="note">Joins these into a single object, keeping their colors, holes and inlays, so you can connect it, cut it, tilt it and use the other single-object tools. Undo splits it back.</p><button class="ghost" data-act="m-combine">Combine into one object</button></div>';
     h += '<div class="box"><h3>Size (all together)</h3>' + stepper('multi.w', 'X · width', 'mm', 1, 0.5, 330, 1) + stepper('multi.d', 'Y · depth', 'mm', 1, 0.5, 330, 1) +
@@ -7224,8 +7507,17 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
   function traceControls() {
     S.trace = traceSess;
-    return '<div class="box"><h3>Photo trace</h3>' + slider('trace.thr', 'Darkness cut-off', 5, 250, 1, showVal['trace.thr']) +
+    var t = traceSess, h = '<div class="box tracebox"><h3>Photo trace</h3>' + toggle('trace.colors', 'Keep the colors');
+    if (!t.colors) return h + slider('trace.thr', 'Darkness cut-off', 5, 250, 1, showVal['trace.thr']) +
       slider('trace.width', 'Traced width', 10, 250, 1, showVal['trace.width']) + toggle('trace.inv', 'Trace the light parts instead') + '</div>';
+    h += slider('trace.ncol', 'How many colors to find', 2, 9, 1, function (v) { return v; }) + slider('trace.width', 'Traced width', 10, 250, 1, showVal['trace.width']) + toggle('trace.nobg', 'Leave out the background') + (t.nobg ? toggle('trace.keepIn', 'Keep background-colored spots inside it') : '');
+    var opts = function (cur) { var o = ''; for (var j = 1; j <= Math.min(9, S.filaments.length + 1); j++) o += '<option value="' + j + '"' + (j === cur ? ' selected' : '') + '>' + (j > S.filaments.length ? 'New filament ' + j : 'Filament ' + j) + '</option>'; return o; };
+    (t.cols || []).forEach(function (c) {
+      h += '<div style="display:flex;align-items:center;gap:10px;margin:8px 0"><span title="Color in the picture" style="width:26px;height:26px;border-radius:6px;flex:none;border:1px solid #0006;background:' + c.hex + '"></span><span aria-hidden="true">\u2192</span>' +
+        '<span title="Filament color" style="width:26px;height:26px;border-radius:6px;flex:none;border:1px solid #0006;background:' + filColor(c.fil) + '"></span>' +
+        '<select data-tpick="' + c.hex + '" aria-label="Filament for ' + c.hex + '" style="flex:1">' + opts(c.fil) + '</select></div>';
+    });
+    return h + '<p class="note">Each color becomes its own piece on its own filament, grouped together. Close colors share a filament you already have; new ones get a new slot (up to 9). With the background left out, spots of the background color inside the picture become holes (the middle of an “o”), or join a close color around them (a white glint in a pale shine); turn on Keep to make them all pieces instead. Works best on logos, clip art and stickers; photos with shading come out as patches of color.</p></div>';
   }
   function groupOptions(cur) {
     return flatGroups().map(function (g) { var v = 'g:' + g.gid; return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>▣ ' + esc(S.groupNames[g.gid] || 'Group') + ' (group of ' + g.mem.length + ')</option>'; }).join('');
@@ -7288,7 +7580,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     } else if (S.tab === 'draw' && S.view3d && S.placing) {
       h = '<div class="hudbar" style="width:auto;padding:8px 8px 8px 16px"><span style="font-weight:600">Tap the spot on the object where the inlay goes</span><button class="ghost" data-act="place-cancel">Cancel</button></div>';
     } else if (S.tab === 'draw' && S.view3d) {
-      h = '<div class="hudbar" style="width:auto;padding:8px"><button class="ghost" data-act="add-box">+ Box</button><button class="ghost" data-act="add-cyl">+ Cylinder</button><button class="ghost" data-act="add-sphere">+ Sphere</button><button class="ghost" data-act="add-jar">+ Jar</button><button class="ghost" data-act="import">Import</button><span class="note" style="margin-left:6px;max-width:220px">Tap to select · drag the arrows, cubes or ring to move, resize or turn · drag empty space to look around</span></div>';
+      h = '<div class="hudbar" style="width:auto;padding:8px"><button class="ghost" data-act="add-box">+ Box</button><button class="ghost" data-act="add-cyl">+ Cylinder</button><button class="ghost" data-act="add-sphere">+ Sphere</button><button class="ghost" data-act="add-jar">+ Jar</button><button class="ghost" data-act="import">Import</button><span class="note" style="margin-left:6px;max-width:220px">' + (S.tool === 'select' ? 'Select tool: drag a box on the plate to pick everything inside it · drag off the plate to turn the view' : 'Tap to select · drag the arrows, cubes or ring to move, resize or turn · drag empty space to look around · Select tool (or Ctrl) + drag on the plate picks with a box') + '</span></div>';
     } else if (S.tab === 'inlay' && !S.view3d) h = '<div class="hint">Drag the inlay to move it · drag a corner to resize · two fingers to zoom</div>';
     hud.innerHTML = h;
     var op = $('#objpick');
@@ -7634,7 +7926,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       if (dg && grg.length) {
         snapshot();
         dg.regs = normRegions(grg); dg.src = 'shape';
-        var gl = colorLayers(GS().filter(function (x) { return x.grp === gid2 && x.kind !== 'mesh'; }));
+        var gm2 = GS().filter(function (x) { return x.grp === gid2 && x.kind !== 'mesh'; }), gl = colorLayers(gm2.concat(S.shapes.filter(function (x) { return x.kind === 'decal' && gm2.some(function (m) { return m.id === x.target; }); })));
         if (gl.length) dg.layers2 = normLayers(gl, grg); else delete dg.layers2;
         S.shapes = S.shapes.filter(function (x) { return !(x.grp === gid2 && onPlate(x)); });
         changed(true);
@@ -7667,6 +7959,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       return;
     }
     if (t.getAttribute('data-pick')) { if (t.value === 'multi') return; S.hingeAngle = 0; S.cut = null; S.multi = []; S.sel = +t.value || null; renderPanel(); render2d(); update3dIfNeeded(); return; }
+    if ((a = t.getAttribute('data-tpick')) && traceSess) { traceSess.pick[a] = +t.value; if (+t.value > S.filaments.length && S.filaments.length < 9) { S.filaments.push(a); traceSess.pick[a] = S.filaments.length; traceSess.fil0 = S.filaments.length; } runTrace(); renderPanel(); return; }
     if ((a = t.getAttribute('data-sel'))) { setPath(a, isGid(t.value) ? t.value : +t.value); fitInlay(true); renderPanel(); afterField(a); return; }
     if ((a = t.getAttribute('data-text'))) { renderPanel(); return; }
     if (t.getAttribute('data-name')) { renderHud(); return; }
@@ -8020,7 +8313,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   renderPanel();
   requestAnimationFrame(function () { size2d(); if (GS().length) fit2d(G.bbox(GS().map(outline))); render2d(); });
   if (!viewer.ok) toast('3D preview is not available on this device. Drawing and saving still work.', 6000);
-  window.__toS = toS; window.__inlayRegs = function () { return inlayRegions(); }; window.__viewer = viewer; window.__ps = { S: S, G: G, connGeom: function (c) { return connGeom(c); }, meshShape: function (m, n) { return meshShape(m, n); }, render2d: render2d, update3d: update3d, inlayMeshes: inlayMeshes, buildHinge: buildHinge, drawPartMesh: drawPartMesh, drawParts: drawParts, addShape: addShape, changed: changed, partGroups: function () { return partGroups(); }, cutList: function (g) { return cutList(g); }, shapesJson: function () { return shapesJson(); }, writeStore: function () { writeStore(); }, draw3dFast: function () { draw3d(true, true); }, mapShape: function (s, f) { mapShape(s, f); } };
+  window.__toS = toS; window.__inlayRegs = function () { return inlayRegions(); }; window.__viewer = viewer; window.__ps = { S: S, G: G, connGeom: function (c) { return connGeom(c); }, loadProject: function (d) { return loadProject(d); }, meshShape: function (m, n) { return meshShape(m, n); }, render2d: render2d, update3d: update3d, inlayMeshes: inlayMeshes, buildHinge: buildHinge, drawPartMesh: drawPartMesh, drawParts: drawParts, addShape: addShape, changed: changed, partGroups: function () { return partGroups(); }, cutList: function (g) { return cutList(g); }, shapesJson: function () { return shapesJson(); }, writeStore: function () { writeStore(); }, draw3dFast: function () { draw3d(true, true); }, mapShape: function (s, f) { mapShape(s, f); } };
 })();
 
 </script>
