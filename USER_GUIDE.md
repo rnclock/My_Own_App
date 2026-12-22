@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.37.** Tap **?** in the app to see which version you have.
+**Version 1.38.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -246,7 +246,7 @@ Each outline is a cross-section of the finished part, a slice straight across it
 ## Importing STL and 3MF files
 
 1. Tap **Import** and pick an `.stl` or `.3mf` file, for example one from MakerWorld or saved from Bambu Studio.
-2. The model lands in the middle of the view, sitting on the plate, at its real size. A 3MF made of several parts (like a PrintSketch file with an inlay, or a Bambu Studio model built from parts) comes in as separate parts joined in a group named after the file. Tap it to move the whole thing; pick one part from the **Object** list to recolor, move or delete just that part, or tap **Ungroup** to split them. Each part keeps its filament.
+2. The model lands in the middle of the view, sitting on the plate, at its real size. A 3MF made of several parts (like a PrintSketch file with an inlay, or a Bambu Studio model built from parts) comes in as separate parts joined in a group named after the file. Tap it to move the whole thing; pick one part from the **Object** list to recolor, move or delete just that part, or tap **Ungroup** to split them. Each part keeps its filament. Files that store their colors as a list of named colors (the standard 3MF way, used by many design tools) come in with those colors as your filament slots.
 3. Size, move, turn, color, cut, or put hole shapes and inlays on it like anything you drew. **Tip it over** turns it 90° forward or sideways.
 
 **Good to know**
@@ -486,7 +486,7 @@ In Bambu Studio each separate part comes in as **its own object** you can move o
 1. Save the `.3mf` on the tablet. It lands in **Downloads**.
 2. Send it to the PC however is easiest: Quick Share or Phone Link, Google Drive or OneDrive, or a USB cable.
 3. On the PC, open Bambu Studio and drag the `.3mf` in, or use **File → Import**.
-4. Each part arrives with its name and filament slot already set. Check the filaments match your AMS, slice, and send to the P2S.
+4. Each part arrives with its name and filament slot already set. Every inlay is its own part of the object it sits in, named after it (for example **Box · Moon inlay**), so you can pick it out in the object list and change its filament there. Check the filaments match your AMS, slice, and send to the P2S.
 
 Prefer the `.3mf` over `.stl`: the STL loses colors and part names.
 

@@ -1566,16 +1566,26 @@ var G = (function () {
     }
     return r;
   }
-  function parseModelXml(txt, path, objects) {
-    var re = /<(\/?)(?:\w+:)?(object|vertex|triangle|component|item)\b([^>]*?)(\/?)>/g, m, cur = null, items = [];
+  /* standard 3MF colors: <basematerials> lists named colors; an object (pid + pindex) or a triangle (pid + p1) uses one.
+     Each color in the file gets a filament number, in the order the file lists them. */
+  function parseModelXml(txt, path, objects, mats) {
+    var re = /<(\/?)(?:\w+:)?(object|vertex|triangle|component|item|basematerials|base)\b([^>]*?)(\/?)>/g, m, cur = null, items = [], bm = null;
+    mats = mats || { list: [], byKey: {} };
+    var matOf = function (pid, idx) { var g = mats.byKey[path + '#' + pid]; return g && g[+idx || 0] || 0; };
     while ((m = re.exec(txt))) {
       var close = m[1] === '/', tag = m[2];
+      if (tag === 'basematerials') { if (close) { bm = null; continue; } bm = mats.byKey[path + '#' + attrs(m[3]).id] = []; if (m[4] === '/') bm = null; continue; }
+      if (tag === 'base') { if (bm) { var dc = (attrs(m[3]).displaycolor || '').replace('#', ''); mats.list.push(/^[0-9a-f]{6}/i.test(dc) ? '#' + dc.slice(0, 6).toUpperCase() : '#CCCCCC'); bm.push(mats.list.length); } continue; }
       if (tag === 'object') {
         if (close) { cur = null; continue; }
-        var a = attrs(m[3]); cur = { v: [], f: [], comps: [], name: a.name || '' }; objects[path + '#' + a.id] = cur;
+        var a = attrs(m[3]); cur = { v: [], f: [], comps: [], name: a.name || '', mat: a.pid ? matOf(a.pid, a.pindex) : 0 }; objects[path + '#' + a.id] = cur;
         if (m[4] === '/') cur = null;
       } else if (tag === 'vertex' && cur) { var v = attrs(m[3]); cur.v.push(+v.x, +v.y, +v.z); }
-      else if (tag === 'triangle' && cur) { var t = attrs(m[3]); cur.f.push(+t.v1, +t.v2, +t.v3); var pc = t.paint_color || t['slic3rpe:mmu_segmentation']; if (pc) { if (!cur.pc) cur.pc = []; cur.pc[cur.f.length / 3 - 1] = decodePaint(pc); } }
+      else if (tag === 'triangle' && cur) {
+        var t = attrs(m[3]); cur.f.push(+t.v1, +t.v2, +t.v3); var pc = t.paint_color || t['slic3rpe:mmu_segmentation'];
+        if (pc) { if (!cur.pc) cur.pc = []; cur.pc[cur.f.length / 3 - 1] = decodePaint(pc); }
+        else if (t.p1 != null && (t.pid || cur.mat)) { var mt = t.pid ? matOf(t.pid, t.p1) : 0; if (!mt && !t.pid) { var g0 = null; for (var k0 in mats.byKey) if (mats.byKey[k0].indexOf(cur.mat) >= 0) g0 = mats.byKey[k0]; mt = g0 ? g0[+t.p1] || 0 : 0; } if (mt) { if (!cur.pc) cur.pc = []; cur.pc[cur.f.length / 3 - 1] = mt; } }
+      }
       else if (tag === 'component' && cur) { var c = attrs(m[3]); cur.comps.push({ key: (c['p:path'] || path) + '#' + c.objectid, xf: matFrom(c.transform) }); }
       else if (tag === 'item') { var it = attrs(m[3]); items.push({ key: path + '#' + it.objectid, xf: matFrom(it.transform) }); }
     }
@@ -1604,9 +1614,12 @@ var G = (function () {
       var fcols = null;
       files.filter(function (f) { return /project_settings\.config$/i.test(f.name); }).forEach(function (f) { try { var js = JSON.parse(f.txt); if (Array.isArray(js.filament_colour)) fcols = js.filament_colour; } catch (e) { } });
       files = files.filter(function (f) { return /\.model$/i.test(f.name); });
-      var objects = {}, items = [];
-      files.forEach(function (f) { var it = parseModelXml(f.txt, f.name, objects); if (/3D\/3dmodel\.model$/i.test(f.name)) items = it; });
-      if (!items.length) files.forEach(function (f) { items = items.concat(parseModelXml(f.txt, f.name, {})); });
+      var objects = {}, items = [], mats = { list: [], byKey: {} };
+      files.forEach(function (f) { var it = parseModelXml(f.txt, f.name, objects, mats); if (/3D\/3dmodel\.model$/i.test(f.name)) items = it; });
+      if (!items.length) files.forEach(function (f) { items = items.concat(parseModelXml(f.txt, f.name, {}, { list: [], byKey: {} })); });
+      // no slicer filament list but the file names its colors: those are the filaments
+      var useMats = mats.list.length > 1 && !Object.keys(objExt).length && !Object.keys(partExt).length;
+      if (useMats && !fcols) fcols = mats.list.slice();
       var out = [];
       items.forEach(function (it) {
         var tris = [], cols = [], painted = false, parts = [], cur = null;
@@ -1615,6 +1628,7 @@ var G = (function () {
           var id = key.split('#').pop(), nm = /Filament (\d+)$/.exec(o.name || ''); // PrintSketch names its color parts "… · Filament N"
           if (depth === 0 && objExt[id]) ext = objExt[id];
           if (nm) ext = +nm[1];
+          if (useMats && o.mat) ext = o.mat;
           if (depth === 1) { cur = { tris: [], cols: [], painted: false, ext: ext || 1, name: (o.name || '').replace(/\s*·\s*Filament \d+$/, '') }; parts.push(cur); }
           if (o.f.length) {
             for (var t3 = 0; t3 < o.f.length / 3; t3++) {
@@ -3404,7 +3418,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.37';
+  var VERSION = '1.38';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -5446,20 +5460,20 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
         var o = objs[m.id], regs = decalRegions(d); if (!d.F || !regs.length) return;
         try {
           var r = applyOneDecal(o.mesh, d, regs);
-          o.mesh = r.target; o.extra.push({ fil: Math.min(Math.max(1, d.fil || 2), S.filaments.length), mesh: r.inlay });
+          o.mesh = r.target; o.extra.push({ fil: Math.min(Math.max(1, d.fil || 2), S.filaments.length), mesh: r.inlay, inlay: inlayName(d) });
           d._mesh = r.inlay; dm.push({ id: d.id, mesh: r.inlay });
         } catch (e) { d._mesh = null; }
       });
     });
     conns.forEach(function (c) { if (c.type === 'hinge' && c.style === 'pin' && c.apart) layApart(c, objs); });
     conns.forEach(function (c) { if (c.type !== 'hinge' && c.apart) setApart(c, objs); });
-    var by = {}, list = [];
+    var by = {}, list = [], pieces = [];
     Object.keys(objs).forEach(function (id) {
       var o = objs[id];
       (by[o.fil] = by[o.fil] || new G.Mesh()).append(o.mesh); list.push({ id: +id, fil: o.fil, mesh: o.mesh });
-      o.extra.forEach(function (e) { (by[e.fil] = by[e.fil] || new G.Mesh()).append(e.mesh); list.push({ id: +id, fil: e.fil, mesh: e.mesh }); });
+      o.extra.forEach(function (e) { if (e.inlay) pieces.push({ fil: e.fil, mesh: e.mesh, inlay: e.inlay }); else (by[e.fil] = by[e.fil] || new G.Mesh()).append(e.mesh); list.push({ id: +id, fil: e.fil, mesh: e.mesh }); });
     });
-    var out = Object.keys(by).map(Number).sort().map(function (f) { return { fil: f, mesh: by[f] }; });
+    var out = Object.keys(by).map(Number).sort().map(function (f) { return { fil: f, mesh: by[f] }; }).concat(pieces);
     out.decalMeshes = dm; out.objs = list;
     return out;
   }
@@ -5721,11 +5735,18 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     decCache.set(d.id, { key: key, r: r }); // only the latest result per inlay, to keep memory down
     return r;
   }
+  /* what an inlay is called as its own part in a saved file */
+  function inlayName(d) {
+    if (d.name) return d.name;
+    if (d.src === 'text') return 'Text "' + (d.text || '').slice(0, 24) + '"';
+    if (d.src === 'pattern') return 'Pattern';
+    return d.srcName ? d.srcName + ' inlay' : 'Inlay';
+  }
   function applyDecals(gr, parts) {
     var decs = []; gr.mem.forEach(function (m) { decs = decs.concat(decalsOn(m.id)); });
     if (!decs.length) return parts;
     var by = {}; parts.forEach(function (p) { by[p.fil] = p.mesh; });
-    var dm = [];
+    var dm = [], pieces = [];
     decs.forEach(function (d) {
       var tgt = shapeById(d.target); if (!tgt || !d.F) return;
       var tf = filOf(tgt), regs = decalRegions(d), layers = decalColorLayers(d);
@@ -5742,8 +5763,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
             by[tf] = rl.target;
             if (rl.inlay.f.length) { add.push([L.fil, rl.inlay]); all.append(rl.inlay); }
           });
-          // the pieces go in after every color is cut, so one color's piece is never cut by the next
-          add.forEach(function (q) { by[q[0]] = by[q[0]] || new G.Mesh(); by[q[0]].append(q[1]); });
+          // the pieces go in after every color is cut, so one color's piece is never cut by the next; each stays its own part
+          add.forEach(function (q) { pieces.push({ fil: q[0], mesh: q[1], inlay: inlayName(d) }); });
           d._mesh = all; dm.push({ id: d.id, mesh: all });
         } catch (e) { d._mesh = null; }
         return;
@@ -5752,11 +5773,11 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
         var r = decalCached(by[tf], d, regs);
         by[tf] = r.target;
         var df = Math.min(Math.max(1, d.fil || 2), S.filaments.length);
-        if (r.inlay.f.length) { by[df] = by[df] || new G.Mesh(); by[df].append(r.inlay); }
+        if (r.inlay.f.length) pieces.push({ fil: df, mesh: r.inlay, inlay: inlayName(d) });
         d._mesh = r.inlay; dm.push({ id: d.id, mesh: r.inlay });
       } catch (e) { d._mesh = null; }
     });
-    var out = Object.keys(by).map(Number).sort().map(function (f) { return { fil: f, mesh: by[f] }; });
+    var out = Object.keys(by).map(Number).sort().map(function (f) { return { fil: f, mesh: by[f] }; }).concat(pieces);
     out.decalMeshes = dm;
     return out;
   }
@@ -6195,7 +6216,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function targetPartMesh(tid) {
     var g = groupOf(tid), t = shapeById(tid); if (!g || !t) return null;
     var parts = groupMesh(g), f = filOf(t), m = null;
-    parts.forEach(function (p) { if (p.fil === f) m = p.mesh; });
+    parts.forEach(function (p) { if (p.fil === f && !p.inlay) m = p.mesh; });
     return m;
   }
   /* a pattern's area as heights above the plate (when it runs straight up a side, or all the way around) */
@@ -6968,15 +6989,26 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function groupsToObjects(groups) { // one Bambu Studio object per separate part, its colors (inlays) as parts of that object
     var objs = [];
     groups.forEach(function (gr) {
-      var by = {};
-      groupMesh(gr).forEach(function (p) { (by[p.fil] = by[p.fil] || new G.Mesh()).append(p.mesh); });
+      var by = {}, inl = [];
+      groupMesh(gr).forEach(function (p) { if (p.inlay) { if (p.mesh.f.length) inl.push(p); return; } (by[p.fil] = by[p.fil] || new G.Mesh()).append(p.mesh); });
       var first = shapeById(gr.solidIds[0]) || {}, nm = (first.grp && S.groupNames[first.grp]) || first.name || ('Object ' + (objs.length + 1));
       var fils = Object.keys(by).map(Number).sort().filter(function (f) { return by[f].f.length; });
-      var parts = fils.map(function (f, i) { return { name: nm + (fils.length > 1 ? (i === 0 ? '' : ' \u00b7 color ' + f) : ''), mesh: by[f], color: filColor(f), fil: f }; });
+      var parts = fils.map(function (f) { return { mesh: by[f], color: filColor(f), fil: f }; });
       // the part with the most plastic first, so Bambu Studio treats it as the body
       parts.forEach(function (p) { p.vol = Math.abs(G.signedVolume(p.mesh)); });
       parts.sort(function (a, b) { return b.vol - a.vol; });
-      parts.forEach(function (p, i) { p.name = i === 0 ? nm : nm + ' \u00b7 color ' + p.fil; });
+      parts.forEach(function (p, i) {
+        var own = gr.mem.filter(function (m) { return filOf(m) === p.fil && m.name; });
+        p.name = i === 0 ? nm : nm + ' \u00b7 ' + (own.length === 1 && own[0].name !== nm ? own[0].name : 'color ' + p.fil);
+      });
+      // each inlay is a part of its own, named after it, so it can be picked out (and changed) in Bambu Studio
+      var seen = {};
+      inl.forEach(function (p) {
+        var n = nm + ' \u00b7 ' + p.inlay + (inl.filter(function (q) { return q.inlay === p.inlay; }).length > 1 ? ' (color ' + p.fil + ')' : '');
+        seen[n] = (seen[n] || 0) + 1; if (seen[n] > 1) n += ' ' + seen[n];
+        parts.push({ name: n, mesh: p.mesh, color: filColor(p.fil), fil: p.fil });
+      });
+      if (!fils.length && parts.length) parts[0].name = nm;
       if (parts.length) objs.push({ name: nm, parts: parts });
     });
     return objs;
@@ -7925,7 +7957,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       var dg = shapeById(S.sel), gid2 = +t.value.slice(2), grg = groupRegions(gid2);
       if (dg && grg.length) {
         snapshot();
-        dg.regs = normRegions(grg); dg.src = 'shape';
+        dg.regs = normRegions(grg); dg.src = 'shape'; dg.srcName = S.groupNames[gid2] || '';
         var gm2 = GS().filter(function (x) { return x.grp === gid2 && x.kind !== 'mesh'; }), gl = colorLayers(gm2.concat(S.shapes.filter(function (x) { return x.kind === 'decal' && gm2.some(function (m) { return m.id === x.target; }); })));
         if (gl.length) dg.layers2 = normLayers(gl, grg); else delete dg.layers2;
         S.shapes = S.shapes.filter(function (x) { return !(x.grp === gid2 && onPlate(x)); });
@@ -7941,7 +7973,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
         var sr = shapeRegions(src), sl = shapeColorLayers(src);
         de.regs = normRegions(sr);
         if (sl.length) de.layers2 = normLayers(sl, sr); else delete de.layers2;
-        de.src = 'shape';
+        de.src = 'shape'; de.srcName = src.name || '';
         S.shapes = S.shapes.filter(function (x) { return x !== src; });
         changed(true);
         toast('Your drawing is now the inlay. Undo brings the drawing back.', 4000);
