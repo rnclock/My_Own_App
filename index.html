@@ -683,19 +683,20 @@ var G = (function () {
   }
 
   /* Check every edge is shared by exactly two faces (closed, manifold shells). */
-  function checkClosed(m) {
-    var key = {}, keyOf = function (i) { return Math.round(m.v[i * 3] * 1e4) + ',' + Math.round(m.v[i * 3 + 1] * 1e4) + ',' + Math.round(m.v[i * 3 + 2] * 1e4); };
-    var ids = [], idMap = {};
-    for (var i = 0; i < m.v.length / 3; i++) { var k = keyOf(i); if (!(k in idMap)) idMap[k] = Object.keys(idMap).length; ids.push(idMap[k]); }
-    var edges = {};
-    for (var f = 0; f < m.f.length; f += 3) {
-      for (var e = 0; e < 3; e++) {
-        var a = ids[m.f[f + e]], b = ids[m.f[f + (e + 1) % 3]];
-        var kk = a + '>' + b; edges[kk] = (edges[kk] || 0) + 1;
-      }
+  function checkClosed(m) { // every edge used exactly once each way (welding points that sit in the same place)
+    var ids = new Int32Array(m.v.length / 3), map = new Map();
+    for (var i = 0; i < ids.length; i++) {
+      var k = Math.round(m.v[i * 3] * 1e4) + ',' + Math.round(m.v[i * 3 + 1] * 1e4) + ',' + Math.round(m.v[i * 3 + 2] * 1e4), j = map.get(k);
+      if (j === undefined) { j = map.size; map.set(k, j); } ids[i] = j;
+    }
+    var N = map.size + 1, E = new Map();
+    for (var f = 0; f < m.f.length; f += 3) for (var e = 0; e < 3; e++) {
+      var a = ids[m.f[f + e]], b = ids[m.f[f + (e + 1) % 3]];
+      if (a === b) continue;
+      var kk = a * N + b; E.set(kk, (E.get(kk) || 0) + 1);
     }
     var bad = 0;
-    Object.keys(edges).forEach(function (kk) { var p = kk.split('>'); if ((edges[p[1] + '>' + p[0]] || 0) !== edges[kk]) bad++; });
+    E.forEach(function (c, kk) { var a = Math.floor(kk / N), b = kk - a * N; if ((E.get(b * N + a) || 0) !== c) bad++; });
     return { ok: bad === 0, badEdges: bad };
   }
   function signedVolume(m) {
@@ -918,9 +919,11 @@ var G = (function () {
     var mask = new Uint8Array(w * h);
     solids.forEach(function (r) { scanFill(mask, w, h, [r.outer].concat(r.holes || []), ox, oy, px, 1); });
     (cuts || []).forEach(function (c) { scanFill(mask, w, h, [c], ox, oy, px, 0); });
-    var regs = traceMask(mask, w, h, { tol: 0.7, minArea: 6 });
+    // 1.3 pixels: a slanted or curved edge comes out as one straight run per stretch, not a staircase of tiny steps
+    var regs = traceMask(mask, w, h, { tol: 1.3, minArea: 6 });
     var f = function (p) { return [ox + (p[0] + 0.5) * px, oy + (p[1] + 0.5) * px]; };
-    return regs.map(function (r) { return { outer: r.outer.map(f), holes: r.holes.map(function (hh) { return hh.map(f); }) }; });
+    return regs.map(function (r) { return { outer: cleanPoly(r.outer.map(f), px * 0.25), holes: r.holes.map(function (hh) { return cleanPoly(hh.map(f), px * 0.25); }) }; })
+      .filter(function (r) { return r.outer.length >= 3; });
   }
 
 
@@ -938,7 +941,7 @@ var G = (function () {
       var mask = new Uint8Array(w * h), any = false;
       for (var i = 0; i < grid.length; i++) if (grid[i] === it.label) { mask[i] = 1; any = true; }
       if (!any) return;
-      var regs = traceMask(mask, w, h, { tol: 0.7, minArea: 6 }).map(function (r) { return { outer: r.outer.map(f), holes: r.holes.map(function (hh) { return hh.map(f); }) }; });
+      var regs = traceMask(mask, w, h, { tol: 1.3, minArea: 6 }).map(function (r) { return { outer: cleanPoly(r.outer.map(f), px * 0.25), holes: r.holes.map(function (hh) { return cleanPoly(hh.map(f), px * 0.25); }) }; }).filter(function (r) { return r.outer.length >= 3; });
       if (regs.length) out.push({ label: it.label, regs: regs });
     });
     return out;
@@ -3418,7 +3421,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.38';
+  var VERSION = '1.39';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -5665,6 +5668,18 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     return best ? Math.min(best + 0.6, 60) : 3;
   }
   function applyOneDecal(mesh, d, regs) {
+    var r = applyOneDecalRaw(mesh, d, regs);
+    if (!r || !r.inlay || !r.inlay.f.length) return r;
+    r.inlay = G.closeTJunctions(r.inlay);
+    if (G.checkClosed(r.inlay).ok || !d.F || decv(d, 'around') || d.mode === 'thru') return r;
+    // still open: on a flat surface rebuild it as one clean piece, straight from the outline, filling the same height
+    var loc = G.toFrame(r.inlay, d.F), b = loc.bounds();
+    if (b[5] - b[2] > Math.max(0.2, (d.layers || 3) * LAYER) + 0.05) return r; // the surface under it isn't flat
+    var pr = new G.Mesh(); regs.forEach(function (q) { pr.append(G.extrude(q.outer, q.holes, b[2], b[5])); });
+    if (pr.f.length && G.checkClosed(pr).ok) r.inlay = G.fromFrame(pr, d.F);
+    return r;
+  }
+  function applyOneDecalRaw(mesh, d, regs) {
     var depth = Math.max(0.2, (d.layers || 3) * LAYER), mode = d.mode || 'flush';
     if (mode === 'thru') { depth = d.thru > 0 ? d.thru : wallDepth(mesh, d); return G.surfaceInlay(mesh, d.F, regs, depth, mode); }
     if (decv(d, 'around')) {
@@ -6959,17 +6974,26 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 2000);
   }
   var lightNote = '';
-  function lightParts(parts) { // fewer triangles in saved files: flat areas merge, curves stay within 0.05 mm
+  function lightParts(parts) { // ready for saving: gaps closed, then fewer triangles (flat areas merge, curves stay within 0.05 mm)
     lightNote = '';
-    if (S.saveLight === false) return parts;
-    var before = 0, after = 0;
+    var before = 0, after = 0, open = [];
     var out = parts.map(function (p) {
-      var n = p.mesh.f.length / 3; before += n;
-      if (n < 1500) { after += n; return p; }
-      var m = G.simplifyMesh(p.mesh, { maxErr: 0.05 }); after += m.f.length / 3;
+      var m = p.mesh, n = m.f.length / 3, chk = G.checkClosed(m);
+      // a part with gaps (a corner sitting on another triangle's edge, as cutting can leave): close them before saving
+      if (!chk.ok) { var fixed = G.closeTJunctions(m.clone()), c2 = G.checkClosed(fixed); if (c2.badEdges < chk.badEdges) { m = fixed; chk = c2; } }
+      before += n;
+      if (S.saveLight !== false && n >= 1500) {
+        var lm = G.simplifyMesh(m, { maxErr: 0.05 });
+        // only keep the lighter one when it is still as closed as before
+        if (G.checkClosed(lm).badEdges <= chk.badEdges) m = lm;
+      }
+      after += m.f.length / 3;
+      if (!chk.ok) open.push(p.name || 'a part');
+      if (m === p.mesh) return p;
       var q = {}; Object.keys(p).forEach(function (k) { q[k] = p[k]; }); q.mesh = m; return q;
     });
     if (after < before * 0.95) lightNote = ' ' + before.toLocaleString() + ' \u2192 ' + after.toLocaleString() + ' triangles.';
+    if (open.length) lightNote += ' Check in Bambu Studio: ' + open.slice(0, 3).join(', ') + (open.length > 3 ? ' and ' + (open.length - 3) + ' more' : '') + ' still ' + (open.length > 1 ? 'have' : 'has') + ' small gaps (Studio can repair them).';
     return out;
   }
   function deliver(base, parts, which) {
