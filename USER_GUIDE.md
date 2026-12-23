@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.41.** Tap **?** in the app to see which version you have.
+**Version 1.42.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -402,7 +402,7 @@ To change or remove a connection later, pick it from the **Object** list. **Remo
 **Tracing a picture in color**
 
 1. Tap **Photo** and pick the picture. The **Photo trace** box is at the top of the panel while you work on it.
-2. Turn on **Keep the colors**. Set **How many colors to find** (2 to 9) and **Traced width**.
+2. A colorful picture starts with **Keep the colors** already on (a sketch or black-and-white picture starts as an outline). Once you switch it either way, new pictures start the way you left it. Set **How many colors to find** (2 to 9, remembered for next time) and **Traced width**.
 3. **Leave out the background** (on by default) drops the color around the edge of the picture. Spots of that color inside the picture become holes (the middle of an "o", inside a ribbon loop), or join a close color around them (a white glint in a pale shine). Turn on **Keep background-colored spots inside it** to make them pieces instead.
 4. Each color found is listed with the filament it uses. Close colors reuse a filament you already have; new colors get a new slot (up to 9). Change any of them with its menu.
 

@@ -3569,14 +3569,14 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.41';
+  var VERSION = '1.42';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
   }
   function applySaved(d) {
     try {
-      if (d) { S.shapes = (d.shapes || []).map(function (x) { if (x.h == null) x.h = d.T || 4; if (x.z == null) x.z = 0; if (x.through == null) x.through = true; return x; }); S.nextId = d.nextId || 1; S.T = d.T || 4; Object.assign(S.inlay, d.inlay || {}); Object.assign(S.hinge, d.hinge || {}); S.fingerDraw = !!d.fingerDraw; if (d.snap === false) S.snap = false; if (d.handles) S.handles = d.handles; if (d.openLine) S.openLine = true; if (d.lineW) S.lineW = d.lineW; ['lid', 'screw', 'jar', 'rep', 'stand', 'loft'].forEach(function (k) { if (d[k]) Object.assign(S[k], d[k]); }); S.hinge.angle = 0; if (S.tab === 'hinge') S.tab = 'draw'; if (d.lock != null) S.lock = d.lock; if (d.wall) S.wall = d.wall; if (d.floorT) S.floorT = d.floorT; if (d.projectName) S.projectName = d.projectName; if (Array.isArray(d.filaments) && d.filaments.length) S.filaments = d.filaments; if (d.fil) S.fil = d.fil; if (Array.isArray(d.plates) && d.plates.length) { S.plates = d.plates; S.plate = d.plate || d.plates[0].id; } if (d.groupNames) S.groupNames = d.groupNames; if (Array.isArray(d.vars)) S.vars = d.vars; if (PRINTERS[d.printer]) S.printer = d.printer; S.fitBoth = !!d.fitBoth; }
+      if (d) { S.shapes = (d.shapes || []).map(function (x) { if (x.h == null) x.h = d.T || 4; if (x.z == null) x.z = 0; if (x.through == null) x.through = true; return x; }); S.nextId = d.nextId || 1; S.T = d.T || 4; Object.assign(S.inlay, d.inlay || {}); Object.assign(S.hinge, d.hinge || {}); S.fingerDraw = !!d.fingerDraw; if (d.snap === false) S.snap = false; if (d.handles) S.handles = d.handles; if (d.openLine) S.openLine = true; if (d.lineW) S.lineW = d.lineW; ['lid', 'screw', 'jar', 'rep', 'stand', 'loft'].forEach(function (k) { if (d[k]) Object.assign(S[k], d[k]); }); S.hinge.angle = 0; if (S.tab === 'hinge') S.tab = 'draw'; if (d.lock != null) S.lock = d.lock; if (d.wall) S.wall = d.wall; if (d.floorT) S.floorT = d.floorT; if (d.projectName) S.projectName = d.projectName; if (Array.isArray(d.filaments) && d.filaments.length) S.filaments = d.filaments; if (d.fil) S.fil = d.fil; if (Array.isArray(d.plates) && d.plates.length) { S.plates = d.plates; S.plate = d.plate || d.plates[0].id; } if (d.groupNames) S.groupNames = d.groupNames; if (Array.isArray(d.vars)) S.vars = d.vars; if (PRINTERS[d.printer]) S.printer = d.printer; S.fitBoth = !!d.fitBoth; if (d.traceKeep != null) S.traceKeep = d.traceKeep; if (d.traceNcol) S.traceNcol = d.traceNcol; }
     } catch (e) { }
   }
   var saveTimer = null, storeWarned = false;
@@ -3601,7 +3601,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function writeStore() {
     saveTimer = null;
     var data, stamp = Date.now();
-    try { data = JSON.stringify({ shapes: '@@SHAPES@@', nextId: S.nextId, T: S.T, inlay: S.inlay, hinge: S.hinge, fingerDraw: S.fingerDraw, lock: S.lock, wall: S.wall, floorT: S.floorT, projectName: S.projectName, filaments: S.filaments, fil: S.fil, plates: S.plates, plate: S.plate, groupNames: S.groupNames, vars: S.vars, printer: S.printer, fitBoth: S.fitBoth, snap: S.snap, handles: S.handles, openLine: S.openLine, lineW: S.lineW, stand: S.stand, loft: S.loft, lid: S.lid, screw: S.screw, jar: S.jar, rep: S.rep }).replace('"@@SHAPES@@"', shapesJson()); } catch (e) { return; }
+    try { data = JSON.stringify({ shapes: '@@SHAPES@@', nextId: S.nextId, T: S.T, inlay: S.inlay, hinge: S.hinge, fingerDraw: S.fingerDraw, lock: S.lock, wall: S.wall, floorT: S.floorT, projectName: S.projectName, filaments: S.filaments, fil: S.fil, plates: S.plates, plate: S.plate, groupNames: S.groupNames, vars: S.vars, printer: S.printer, fitBoth: S.fitBoth, snap: S.snap, handles: S.handles, openLine: S.openLine, lineW: S.lineW, stand: S.stand, loft: S.loft, lid: S.lid, screw: S.screw, jar: S.jar, rep: S.rep, traceKeep: S.traceKeep, traceNcol: S.traceNcol }).replace('"@@SHAPES@@"', shapesJson()); } catch (e) { return; }
     try {
       if (data.length > 4.5e6) throw new Error('too big for the quick store');
       localStorage.setItem('printsketch-v1', data); localStorage.removeItem('printsketch-big'); storeWarned = false;
@@ -4528,7 +4528,12 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       var dc = cxc.getImageData(0, 0, cw, ch).data, rgb = new Uint8Array(cw * ch * 3), calpha = new Uint8Array(cw * ch);
       for (i = 0; i < cw * ch; i++) { rgb[i * 3] = dc[i * 4]; rgb[i * 3 + 1] = dc[i * 4 + 1]; rgb[i * 3 + 2] = dc[i * 4 + 2]; calpha[i] = dc[i * 4 + 3] < 128 ? 0 : 255; }
       var c = toW(c2.clientWidth / 2, c2.clientHeight / 2);
-      traceSess = { gray: gray, alpha: alpha, rgb: rgb, calpha: calpha, cw: cw, ch: ch, w: w, h: h, thr: Math.max(5, Math.min(250, otsu(gray) < 20 ? 128 : otsu(gray))), inv: false, width: 80, cx: c[0], cy: c[1], ids: [], colors: false, ncol: 4, nobg: true, keepIn: false, fil0: S.filaments.length, pick: {} };
+      // a colorful picture (a logo, clip art) starts with its colors kept; a sketch or a black-and-white one as an outline.
+      // Once you switch it either way, new pictures start the way you left it.
+      var sat = 0, opq = 0;
+      for (i = 0; i < cw * ch; i += 7) { if (!calpha[i]) continue; opq++; var r0 = rgb[i * 3], g0 = rgb[i * 3 + 1], b0 = rgb[i * 3 + 2], mx = Math.max(r0, g0, b0), mn = Math.min(r0, g0, b0); if (mx > 40 && (mx - mn) / mx > 0.35) sat++; }
+      var keep = S.traceKeep != null ? S.traceKeep : opq > 0 && sat / opq > 0.08;
+      traceSess = { gray: gray, alpha: alpha, rgb: rgb, calpha: calpha, cw: cw, ch: ch, w: w, h: h, thr: Math.max(5, Math.min(250, otsu(gray) < 20 ? 128 : otsu(gray))), inv: false, width: 80, cx: c[0], cy: c[1], ids: [], colors: keep, ncol: S.traceNcol || 4, nobg: true, keepIn: false, fil0: S.filaments.length, pick: {} };
       URL.revokeObjectURL(url);
       runTrace();
     };
@@ -7832,6 +7837,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
   function busy(on) { var b = $('#busy'); if (b) b.style.display = on ? '' : 'none'; }
   function afterField(path) {
+    if (path === 'trace.colors' && traceSess) { S.traceKeep = !!traceSess.colors; persist(); }
+    if (path === 'trace.ncol' && traceSess) { S.traceNcol = traceSess.ncol; persist(); }
     if (path.indexOf('cut.') === 0) { if (S.view3d) draw3d(true); var ci = document.querySelector('[data-range="cut.pos"]'); if (ci && path !== 'cut.pos-live') ci.value = S.cut.pos; var cn = document.querySelector('[data-num="cut.pos"]'); if (cn) cn.value = fmt(S.cut.pos, 1); return; }
     if (path.indexOf('cn.') === 0) { var cc = shapeById(S.sel); if (cc && cc.kind === 'conn') { var cg = connGeom(cc); if (cg.move) moveObj(shapeById(cc.b), cg.move); } changed(true); return; }
     if (path.indexOf('sel.') === 0 || path.indexOf('shp.') === 0 || path.indexOf('scr.') === 0 || path.indexOf('dec.') === 0 || path.indexOf('multi.') === 0) { changed(true); return; }
