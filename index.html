@@ -2795,7 +2795,10 @@ var G = (function () {
     });
     return new Uint8Array(buf);
   }
-  function meshXml(m, fil) { // fil: the part's filament, written as paint so Bambu Studio keeps it even when it loads geometry only
+  /* fil: the part's filament. Faces of that filament are left unpainted, so changing the part's filament in Bambu Studio
+     recolors them; only faces of another color (a painted import) carry paint. uniformPaint: also paint the part's own
+     color onto every face, for files Studio may load as geometry only (no project settings to say the filament). */
+  function meshXml(m, fil, uniformPaint) {
     var map = new Map(), verts = [], idx = new Array(m.v.length / 3);
     for (var i = 0; i < m.v.length / 3; i++) {
       var x = m.v[i * 3], y = m.v[i * 3 + 1], z = m.v[i * 3 + 2];
@@ -2807,7 +2810,7 @@ var G = (function () {
     for (var f = 0; f < m.f.length; f += 3) {
       var a = idx[m.f[f]], b = idx[m.f[f + 1]], c = idx[m.f[f + 2]];
       if (a === b || b === c || a === c) continue;
-      var pc = (m.fc && m.fc[f / 3]) || (fil > 1 ? fil : 0);
+      var own = m.fc && m.fc[f / 3], pc = own && own !== fil ? own : (uniformPaint && fil > 1 ? fil : 0);
       tris.push('<triangle v1="' + a + '" v2="' + b + '" v3="' + c + '"' + (pc ? ' paint_color="' + encodePaint(pc) + '"' : '') + '/>');
     }
     return '<mesh><vertices>' + verts.join('') + '</vertices><triangles>' + tris.join('') + '</triangles></mesh>';
@@ -2819,7 +2822,7 @@ var G = (function () {
     res.push('<basematerials id="1">' + parts.map(function (p) { return '<base name="' + esc(p.name) + '" displaycolor="' + (p.color || '#CCCCCC').toUpperCase() + 'FF"/>'; }).join('') + '</basematerials>');
     parts.forEach(function (p, i) {
       var id = i + 2;
-      res.push('<object id="' + id + '" name="' + esc(p.name) + '" type="model" pid="1" pindex="' + i + '">' + meshXml(p.mesh, p.fil) + '</object>');
+      res.push('<object id="' + id + '" name="' + esc(p.name) + '" type="model" pid="1" pindex="' + i + '">' + meshXml(p.mesh, p.fil, true) + '</object>');
       comps.push('<component objectid="' + id + '"/>');
     });
     var topId = parts.length + 2;
@@ -3421,7 +3424,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.39';
+  var VERSION = '1.40';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
