@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.40.** Tap **?** in the app to see which version you have.
+**Version 1.41.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -489,6 +489,8 @@ In Bambu Studio each separate part comes in as **its own object** you can move o
 4. Each part arrives with its name and filament slot already set. Every inlay is its own part of the object it sits in, named after it (for example **Box · Moon inlay**), so you can pick it out in the object list and change its filament there. Changing any part's filament in Studio recolors it (files saved before version 1.40 carried painted color that Studio kept; remove it with **Color painting**, or save the file again). Check the filaments match your AMS, slice, and send to the P2S.
 
 Prefer the `.3mf` over `.stl`: the STL loses colors and part names.
+
+On a flat face, a Flush or Sunken inlay rebuilds the small patch of that face around the drawing from the drawing's own outline, so the pocket and the inlay fit exactly whatever the model's mesh looks like (imported models included). Keep your blank models (like a plain box) as they are and save each customized one under a new name.
 
 Before saving, PrintSketch checks every part is a closed solid and closes any small gaps that cutting left. It also lightens big parts, but only keeps the lighter version when it is still as closed as before. If a part still has gaps after that, the save message names it; Bambu Studio can repair it when you open the file.
 
