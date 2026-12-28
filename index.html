@@ -1448,6 +1448,73 @@ var G = (function () {
     var cap = cupSolid(n, [0, capH], function (a) { return Rc + 0.6 * Math.max(0, Math.cos(a * 32)); }, rows(capTop, capH, P / 12), cav);
     return { jar: jar, cap: cap, Ro: Ro, Rc: Rc, H: H, capH: capH };
   }
+
+  /* ---------------- Metric threads: printed bolts, nuts and threaded holes ---------------- */
+  // ISO coarse pitch, hex size across flats, hex head height
+  var BOLTS = { 2: [0.4, 4, 1.4], 2.5: [0.45, 5, 1.7], 3: [0.5, 5.5, 2], 4: [0.7, 7, 2.8], 5: [0.8, 8, 3.5], 6: [1, 10, 4], 8: [1.25, 13, 5.3], 10: [1.5, 16, 6.4], 12: [1.75, 18, 7.5] };
+  // coarse pitch for printed bolts in printed holes: deeper threads that a 0.4 mm nozzle can draw (they don't fit metal nuts)
+  var COARSE = { 2: 0.6, 2.5: 0.7, 3: 0.8, 4: 1, 5: 1, 6: 1.25, 8: 1.5, 10: 1.75, 12: 2 };
+  function threadInfo(M, coarse) { var b = BOLTS[M] || BOLTS[3], P = coarse ? (COARSE[M] || b[0]) : b[0]; return { D: +M, R: M / 2, P: P, af: b[1], k: b[2], dep: 0.6 * P }; }
+  function threadProf(u) { u = u - Math.floor(u); return u < 0.25 ? u / 0.25 : u < 0.5 ? 1 : u < 0.75 ? 1 - (u - 0.5) / 0.25 : 0; }
+  // right-hand thread. Outside of a bolt / inside of a nut or hole; a bolt in a hole or nut made with the same c has c mm of gap all round (half from each)
+  function boltR(T, c, a, z) { return T.R - c / 2 - T.dep * (1 - threadProf(z / T.P - a / (Math.PI * 2))); }
+  function nutR(T, c, a, z) { return T.R + c / 2 - T.dep * (1 - threadProf(z / T.P - a / (Math.PI * 2))); }
+  function hexR(af, a) { var s = Math.PI / 3, t = ((a % s) + s) % s - s / 2; return af / 2 / Math.cos(t); }
+  /* closed solid of revolution; rows: [{z, r: f(a)}] going up (the same z twice makes a flat step) */
+  function revSolid(n, rows) {
+    var m = new Mesh(), st = rows.map(function (rw) { var s0 = m.v.length / 3; for (var i = 0; i < n; i++) { var a = i / n * Math.PI * 2, r = rw.r(a); m.addV(r * Math.cos(a), r * Math.sin(a), rw.z); } return s0; });
+    for (var k = 0; k + 1 < st.length; k++) for (var i = 0; i < n; i++) { var j = (i + 1) % n; m.tri(st[k] + i, st[k] + j, st[k + 1] + j); m.tri(st[k] + i, st[k + 1] + j, st[k + 1] + i); }
+    var b0 = m.addV(0, 0, rows[0].z), t0 = m.addV(0, 0, rows[rows.length - 1].z), tl = st[st.length - 1];
+    for (i = 0; i < n; i++) { j = (i + 1) % n; m.tri(b0, st[0] + j, st[0] + i); m.tri(t0, tl + i, tl + j); }
+    return m;
+  }
+  /* tube between an outside and an inside, each r(a, z), on the same rows */
+  function tubeSolid(n, zs, rOut, rIn) {
+    var m = new Mesh(), ring = function (z, rf) { var s0 = m.v.length / 3; for (var i = 0; i < n; i++) { var a = i / n * Math.PI * 2, r = rf(a, z); m.addV(r * Math.cos(a), r * Math.sin(a), z); } return s0; };
+    var O = zs.map(function (z) { return ring(z, rOut); }), I = zs.map(function (z) { return ring(z, rIn); }), L = zs.length - 1;
+    for (var k = 0; k < L; k++) for (var i = 0; i < n; i++) { var j = (i + 1) % n;
+      m.tri(O[k] + i, O[k] + j, O[k + 1] + j); m.tri(O[k] + i, O[k + 1] + j, O[k + 1] + i);
+      m.tri(I[k] + i, I[k + 1] + j, I[k] + j); m.tri(I[k] + i, I[k + 1] + i, I[k + 1] + j); }
+    for (i = 0; i < n; i++) { j = (i + 1) % n;
+      m.tri(O[L] + i, O[L] + j, I[L] + j); m.tri(O[L] + i, I[L] + j, I[L] + i);
+      m.tri(O[0] + i, I[0] + j, O[0] + j); m.tri(O[0] + i, I[0] + i, I[0] + j); }
+    return m;
+  }
+  function stepRows(z0, z1, step) { var out = [], k = Math.max(1, Math.ceil((z1 - z0) / step)); for (var i = 0; i <= k; i++) out.push(z0 + (z1 - z0) * i / k); return out; }
+  /* A printed bolt, standing on its head, and a matching nut. o: {M, len (under the head), head: 'hex'|'round'|'knob'|'none', c (gap per side)} */
+  function boltParts(o) {
+    var T = threadInfo(o.M, o.coarse), c = o.c == null ? 0.2 : o.c, n = T.D <= 4 ? 96 : T.D <= 8 ? 144 : 192, st = Math.max(T.P / 12, 0.04), len = Math.max(2 * T.P, o.len || 16), head = o.head || 'hex';
+    var hH = head === 'hex' ? T.k : head === 'round' ? Math.max(2, 0.6 * T.D) : head === 'knob' ? Math.max(3, 0.8 * T.D) : 0;
+    var rows = [], cham = T.dep * 0.6 + c / 2;
+    if (hH > 0) {
+      var hr = head === 'hex' ? function (a) { return hexR(T.af, a); } : head === 'round' ? function () { return 0.9 * T.D; } : function (a) { return 1.3 * T.D + 1 + 0.4 * Math.max(0, Math.cos(a * 24)); };
+      var e = Math.min(0.5, hH / 4), shrink = function (d) { return function (a) { return Math.max(0.5, hr(a) - d); }; };
+      rows.push({ z: 0, r: shrink(e) }, { z: e, r: hr }, { z: hH - e, r: hr }, { z: hH, r: shrink(e) });
+    }
+    var z0 = hH, z1 = hH + len, rb = function (z) { return function (a) {
+      var r = boltR(T, c, a, z);
+      r = Math.min(r, T.R - cham + (z1 - z)); // 45° tip
+      if (!hH) r = Math.min(r, T.R - cham + (z - z0)); // set screw: both ends
+      return Math.max(0.3, r);
+    }; };
+    stepRows(z0, z1, st).forEach(function (z) { rows.push({ z: z, r: rb(z) }); });
+    var bolt = revSolid(n, rows);
+    var mH = Math.max(T.D, 3 * T.P), nr = function (a, z) { return Math.max(nutR(T, c, a, z), T.R + c / 2 + 0.2 - Math.min(z, mH - z)); };
+    var nut = tubeSolid(n, stepRows(0, mH, st), function (a) { return hexR(T.af, a); }, nr);
+    return { bolt: bolt, nut: nut, T: T, headH: hH, nutH: mH, headR: hH ? (head === 'hex' ? T.af / Math.sqrt(3) : head === 'round' ? 0.9 * T.D : 1.3 * T.D + 1.4) : T.R };
+  }
+  /* threaded hole as stacked thin slices for the part cutter: entry face at zFace, going down (dir -1) or up (+1), len deep */
+  function threadHoleSlices(M, c, cx, cy, zFace, dir, len, coarse) {
+    var T = threadInfo(M, coarse), n = 96, dz = Math.min(0.1, T.P / 5), k = Math.max(1, Math.ceil(len / dz)), out = [];
+    var poly = function (zm, d) { var pts = []; for (var i = 0; i < n; i++) { var a = i / n * Math.PI * 2, r = Math.max(nutR(T, c, a, zm), T.R + c / 2 + 0.3 - d); pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); } return pts; };
+    var R0 = T.R + c / 2 + 0.3;
+    out.push({ pts: circlePts(cx, cy, R0, n), z0: dir < 0 ? zFace : zFace - 0.5, z1: dir < 0 ? zFace + 0.5 : zFace });
+    for (var i = 0; i < k; i++) {
+      var d0 = len * i / k, d1 = len * (i + 1) / k, za = zFace + dir * d0, zb = zFace + dir * d1;
+      out.push({ pts: poly((za + zb) / 2, (d0 + d1) / 2), z0: Math.min(za, zb), z1: Math.max(za, zb) });
+    }
+    return out;
+  }
   /* region grown outward by d mm (holes shrink). Returns [{outer, holes}]. */
   function outsetRegion(region, d) {
     var b = bbox([region.outer]), px = Math.max(0.03, (Math.max(b.w, b.h) + 2 * d) / 1500), pad = Math.ceil(d / px) + 3;
@@ -3223,7 +3290,7 @@ var G = (function () {
     rectPts: rectPts, circlePts: circlePts, roundRectPts: roundRectPts, transformPts: transformPts,
     Mesh: Mesh, threeMFPlates: threeMFPlates, simplifyMesh: simplifyMesh, extrude: extrude, box: box, xCylinder: xCylinder, checkClosed: checkClosed, signedVolume: signedVolume,
     plainPart: plainPart, inlayParts: inlayParts, hingeBox: hingeBox, hingeBoxParams: hingeBoxParams, lidRotate: lidRotate,
-    traceMask: traceMask, strokeRegions: strokeRegions, patternRegions: patternRegions, PATTERNS: PATTERNS, holeRegions: holeRegions, HOLE_PATTERNS: HOLE_PATTERNS, unionRegions: unionRegions, layerRegions: layerRegions, topColorRegions: topColorRegions, setInlaySeed: setInlaySeed, layeredPart: layeredPart, meshAndPrism: meshAndPrism, clipMeshAxis: clipMeshAxis, cutRegion: cutRegion, connFrame: connFrame, placeMesh: placeMesh, hingeParts: hingeParts, dovetailShapes: dovetailShapes, rayMesh: rayMesh, surfaceFrame: surfaceFrame, surfaceInlay: surfaceInlay, flatPatchInlay: flatPatchInlay, surfaceInlayWrap: surfaceInlayWrap, localCut: localCut, closeTJunctions: closeTJunctions, boxCut: boxCut, projectedInlay: projectedInlay, imprintInlay: imprintInlay, closedByIndex: closedByIndex, aroundInfo: aroundInfo, surfaceInlayAround: surfaceInlayAround, thruAround: thruAround, decodePaint: decodePaint, encodePaint: encodePaint, subdivideX: subdivideX, toFrame: toFrame, fromFrame: fromFrame, parseSTL: parseSTL, parse3MF: parse3MF, readZip: readZip, inflateRaw: inflateRaw, silhouette: silhouette, sliceMesh: sliceMesh, clipMesh: clipMesh, clipToPlate: clipToPlate, cutMesh: cutMesh, meshFlipWinding: meshFlipWinding, insetRegion: insetRegion, insetLevels: insetLevels, outsetRegion: outsetRegion, threadedJar: threadedJar, lathe: lathe, loft: loft, resampleRing: resampleRing, alignRing: alignRing, cupSolid: cupSolid, edgeSlabs: edgeSlabs, isConvex: isConvex, stlBinary: stlBinary, threeMF: threeMF, zip: zip, crc32: crc32
+    traceMask: traceMask, strokeRegions: strokeRegions, patternRegions: patternRegions, PATTERNS: PATTERNS, holeRegions: holeRegions, HOLE_PATTERNS: HOLE_PATTERNS, unionRegions: unionRegions, layerRegions: layerRegions, topColorRegions: topColorRegions, setInlaySeed: setInlaySeed, layeredPart: layeredPart, meshAndPrism: meshAndPrism, clipMeshAxis: clipMeshAxis, cutRegion: cutRegion, connFrame: connFrame, placeMesh: placeMesh, hingeParts: hingeParts, dovetailShapes: dovetailShapes, rayMesh: rayMesh, surfaceFrame: surfaceFrame, surfaceInlay: surfaceInlay, flatPatchInlay: flatPatchInlay, surfaceInlayWrap: surfaceInlayWrap, localCut: localCut, closeTJunctions: closeTJunctions, boxCut: boxCut, projectedInlay: projectedInlay, imprintInlay: imprintInlay, closedByIndex: closedByIndex, aroundInfo: aroundInfo, surfaceInlayAround: surfaceInlayAround, thruAround: thruAround, decodePaint: decodePaint, encodePaint: encodePaint, subdivideX: subdivideX, toFrame: toFrame, fromFrame: fromFrame, parseSTL: parseSTL, parse3MF: parse3MF, readZip: readZip, inflateRaw: inflateRaw, silhouette: silhouette, sliceMesh: sliceMesh, clipMesh: clipMesh, clipToPlate: clipToPlate, cutMesh: cutMesh, meshFlipWinding: meshFlipWinding, insetRegion: insetRegion, insetLevels: insetLevels, outsetRegion: outsetRegion, threadedJar: threadedJar, threadInfo: threadInfo, boltParts: boltParts, threadHoleSlices: threadHoleSlices, revSolid: revSolid, tubeSolid: tubeSolid, lathe: lathe, loft: loft, resampleRing: resampleRing, alignRing: alignRing, cupSolid: cupSolid, edgeSlabs: edgeSlabs, isConvex: isConvex, stlBinary: stlBinary, threeMF: threeMF, zip: zip, crc32: crc32
   };
 })();
 if (typeof module !== 'undefined') module.exports = G;
@@ -3563,20 +3630,20 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   /* ---------------- state ---------------- */
   var S = {
     tiltStep: 15, handles: 'normal', seam: { w: 1, d: 1, top: true }, hollowSep: false, knitTex: { type: 'knit', cell: 5, depth: 0.8 },
-    plates: [{ id: 1, name: 'Main plate' }], plate: 1, vars: [], printer: 'p2s', fitBoth: false, multi: [], multiMode: false, groupNames: {}, tab: 'draw', view3d: false, tool: 'pen', fingerDraw: false, T: 4, lock: true, wall: 2, floorT: 2, openLine: false, lineW: 1.2, stand: { t: 5, taper: 100 }, loft: { hollow: false, wall: 2, floor: 2, dir: 'up' }, lastSave: {}, sphere: { d: 40, hollow: false, wall: 2, flat: 1 }, snap: true, rep: { mode: 'row', n: 4, dx: 15, dy: 15, cols: 3, rows: 2, ang: 360 }, spinAxis: 'left', jar: { d: 50, H: 60, wall: 2.4, pitch: 3, clr: 0.4 }, screw: { M: 3, head: 'csk', nut: false, dir: 'down' }, lid: { T: 2, lipH: 4, clr: 0.2, click: false }, fil: 1,
+    plates: [{ id: 1, name: 'Main plate' }], plate: 1, vars: [], printer: 'p2s', fitBoth: false, multi: [], multiMode: false, groupNames: {}, tab: 'draw', view3d: false, tool: 'pen', fingerDraw: false, T: 4, lock: true, wall: 2, floorT: 2, openLine: false, lineW: 1.2, stand: { t: 5, taper: 100 }, loft: { hollow: false, wall: 2, floor: 2, dir: 'up' }, lastSave: {}, sphere: { d: 40, hollow: false, wall: 2, flat: 1 }, snap: true, rep: { mode: 'row', n: 4, dx: 15, dy: 15, cols: 3, rows: 2, ang: 360 }, spinAxis: 'left', jar: { d: 50, H: 60, wall: 2.4, pitch: 3, clr: 0.4 }, screw: { M: 3, head: 'csk', nut: false, dir: 'down', fit: 0.2, pitch: 'coarse' }, bolt: { M: 6, len: 16, head: 'hex', nut: true, fit: 0.2, pitch: 'coarse' }, lid: { T: 2, lipH: 4, clr: 0.2, click: false }, fil: 1,
     filaments: ['#F5A04A', '#EDEDED', '#2B2B2B', '#3B7DD8'],
     shapes: [], sel: null, nextId: 1,
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.42';
+  var VERSION = '1.43';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
   }
   function applySaved(d) {
     try {
-      if (d) { S.shapes = (d.shapes || []).map(function (x) { if (x.h == null) x.h = d.T || 4; if (x.z == null) x.z = 0; if (x.through == null) x.through = true; return x; }); S.nextId = d.nextId || 1; S.T = d.T || 4; Object.assign(S.inlay, d.inlay || {}); Object.assign(S.hinge, d.hinge || {}); S.fingerDraw = !!d.fingerDraw; if (d.snap === false) S.snap = false; if (d.handles) S.handles = d.handles; if (d.openLine) S.openLine = true; if (d.lineW) S.lineW = d.lineW; ['lid', 'screw', 'jar', 'rep', 'stand', 'loft'].forEach(function (k) { if (d[k]) Object.assign(S[k], d[k]); }); S.hinge.angle = 0; if (S.tab === 'hinge') S.tab = 'draw'; if (d.lock != null) S.lock = d.lock; if (d.wall) S.wall = d.wall; if (d.floorT) S.floorT = d.floorT; if (d.projectName) S.projectName = d.projectName; if (Array.isArray(d.filaments) && d.filaments.length) S.filaments = d.filaments; if (d.fil) S.fil = d.fil; if (Array.isArray(d.plates) && d.plates.length) { S.plates = d.plates; S.plate = d.plate || d.plates[0].id; } if (d.groupNames) S.groupNames = d.groupNames; if (Array.isArray(d.vars)) S.vars = d.vars; if (PRINTERS[d.printer]) S.printer = d.printer; S.fitBoth = !!d.fitBoth; if (d.traceKeep != null) S.traceKeep = d.traceKeep; if (d.traceNcol) S.traceNcol = d.traceNcol; }
+      if (d) { S.shapes = (d.shapes || []).map(function (x) { if (x.h == null) x.h = d.T || 4; if (x.z == null) x.z = 0; if (x.through == null) x.through = true; return x; }); S.nextId = d.nextId || 1; S.T = d.T || 4; Object.assign(S.inlay, d.inlay || {}); Object.assign(S.hinge, d.hinge || {}); S.fingerDraw = !!d.fingerDraw; if (d.snap === false) S.snap = false; if (d.handles) S.handles = d.handles; if (d.openLine) S.openLine = true; if (d.lineW) S.lineW = d.lineW; ['lid', 'screw', 'bolt', 'jar', 'rep', 'stand', 'loft'].forEach(function (k) { if (d[k]) Object.assign(S[k], d[k]); }); S.hinge.angle = 0; if (S.tab === 'hinge') S.tab = 'draw'; if (d.lock != null) S.lock = d.lock; if (d.wall) S.wall = d.wall; if (d.floorT) S.floorT = d.floorT; if (d.projectName) S.projectName = d.projectName; if (Array.isArray(d.filaments) && d.filaments.length) S.filaments = d.filaments; if (d.fil) S.fil = d.fil; if (Array.isArray(d.plates) && d.plates.length) { S.plates = d.plates; S.plate = d.plate || d.plates[0].id; } if (d.groupNames) S.groupNames = d.groupNames; if (Array.isArray(d.vars)) S.vars = d.vars; if (PRINTERS[d.printer]) S.printer = d.printer; S.fitBoth = !!d.fitBoth; if (d.traceKeep != null) S.traceKeep = d.traceKeep; if (d.traceNcol) S.traceNcol = d.traceNcol; }
     } catch (e) { }
   }
   var saveTimer = null, storeWarned = false;
@@ -3601,7 +3668,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function writeStore() {
     saveTimer = null;
     var data, stamp = Date.now();
-    try { data = JSON.stringify({ shapes: '@@SHAPES@@', nextId: S.nextId, T: S.T, inlay: S.inlay, hinge: S.hinge, fingerDraw: S.fingerDraw, lock: S.lock, wall: S.wall, floorT: S.floorT, projectName: S.projectName, filaments: S.filaments, fil: S.fil, plates: S.plates, plate: S.plate, groupNames: S.groupNames, vars: S.vars, printer: S.printer, fitBoth: S.fitBoth, snap: S.snap, handles: S.handles, openLine: S.openLine, lineW: S.lineW, stand: S.stand, loft: S.loft, lid: S.lid, screw: S.screw, jar: S.jar, rep: S.rep, traceKeep: S.traceKeep, traceNcol: S.traceNcol }).replace('"@@SHAPES@@"', shapesJson()); } catch (e) { return; }
+    try { data = JSON.stringify({ shapes: '@@SHAPES@@', nextId: S.nextId, T: S.T, inlay: S.inlay, hinge: S.hinge, fingerDraw: S.fingerDraw, lock: S.lock, wall: S.wall, floorT: S.floorT, projectName: S.projectName, filaments: S.filaments, fil: S.fil, plates: S.plates, plate: S.plate, groupNames: S.groupNames, vars: S.vars, printer: S.printer, fitBoth: S.fitBoth, snap: S.snap, handles: S.handles, openLine: S.openLine, lineW: S.lineW, stand: S.stand, loft: S.loft, lid: S.lid, screw: S.screw, bolt: S.bolt, jar: S.jar, rep: S.rep, traceKeep: S.traceKeep, traceNcol: S.traceNcol }).replace('"@@SHAPES@@"', shapesJson()); } catch (e) { return; }
     try {
       if (data.length > 4.5e6) throw new Error('too big for the quick store');
       localStorage.setItem('printsketch-v1', data); localStorage.removeItem('printsketch-big'); storeWarned = false;
@@ -4973,10 +5040,19 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
   /* metric screw sizes (mm): clearance hole, countersink head, counterbore head + depth, nut across-flats + thickness */
   var SCREWS = { 2: [2.4, 4.4, 4.2, 2.2, 4.3, 1.8], 2.5: [2.9, 5.2, 5, 2.7, 5.3, 2.2], 3: [3.4, 6.6, 6.2, 3.2, 5.8, 2.6], 4: [4.5, 8.8, 7.8, 4.2, 7.3, 3.4], 5: [5.5, 10.8, 9.2, 5.2, 8.3, 4.2], 6: [6.6, 13, 11.2, 6.2, 10.3, 5.2], 8: [8.6, 17.2, 14.4, 8.2, 13.3, 6.8] };
+  /* pilot holes for screws that cut their own threads in plastic (a little under the tap-drill size, as printed holes come out a bit small) */
+  var PILOT = { 2: 1.7, 2.5: 2.2, 3: 2.6, 4: 3.4, 5: 4.3, 6: 5.1, 8: 6.9 };
+  function isPilot(c) { return shp(c, 'head') === 'pilot'; }
+  function isThread(c) { return shp(c, 'head') === 'thread'; }
+  function isBlind(c) { return isPilot(c) || isThread(c); } // stops short of the far side
+  function screwFit(c) { return +shp(c, 'fit') || 0.2; }
+  function screwHoleD(c) { var M = shp(c, 'M'); return isPilot(c) || (isThread(c) && screwSide(c)) ? (PILOT[M] || PILOT[3]) : isThread(c) ? +M + screwFit(c) : (SCREWS[M] || SCREWS[3])[0]; }
   var SCREW_SIDE = { front: [0, 1], back: [0, -1], left: [1, 0], right: [-1, 0] }; // which way the hole runs from the face the head is on
   function screwSide(c) { return SCREW_SIDE[shp(c, 'dir')] ? shp(c, 'dir') : null; }
   function screwBandR(c) { // how far the hole reaches from its axis (head, nut or plain hole)
-    var T = SCREWS[shp(c, 'M')] || SCREWS[3], hd = shp(c, 'head'), r = T[0] / 2;
+    var T = SCREWS[shp(c, 'M')] || SCREWS[3], hd = shp(c, 'head'), r = screwHoleD(c) / 2;
+    if (hd === 'pilot') return r;
+    if (hd === 'thread') return screwSide(c) ? r : r + 0.3;
     if (hd === 'csk') r = Math.max(r, T[1] / 2); else if (hd === 'cbore') r = Math.max(r, T[2] / 2);
     if (shp(c, 'nut')) r = Math.max(r, (T[4] + 0.3) / Math.sqrt(3));
     return r;
@@ -4999,14 +5075,20 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
   function refreshScrew(c) { // after a size/head/nut change, keep where it is
     if (screwSide(c)) { var a = screwAxis(c); setScrewAxis(c, a.E, a.u, a.L, a.zc); }
-    else { var b = shapeBox(c); c.raw = G.circlePts(b.cx, b.cy, (SCREWS[shp(c, 'M')] || SCREWS[3])[0] / 2, 48); touch(c); }
+    else { var b = shapeBox(c); c.raw = G.circlePts(b.cx, b.cy, screwHoleD(c) / 2, 48); touch(c); }
+  }
+  function makeBlind(c) { // a pilot hole stops 1.2 mm short of the far side, so the screw tip doesn't poke out
+    var t = screwTarget(c); if (!t) return;
+    var b = shapeBox(t), th = objTop(t) - (t.z || 0), f = 1.2;
+    if (screwSide(c)) { var a = screwAxis(c), full = Math.abs(a.u[0]) ? b.w : b.h; if (a.L >= full - 0.05 && full > f + 1) setScrewAxis(c, a.E, a.u, full - f, a.zc); return; }
+    if (c.h >= th - 0.05 && th > f + 1) { if (shp(c, 'dir') === 'up') c.z = t.z || 0; else c.z = (t.z || 0) + f; c.h = th - f; touch(c); }
   }
   function placeScrew(c, t) { // put the screw on the right face of object t (or a 20 mm block if none)
     var b = t ? shapeBox(t) : (function () { var q = shapeBox(c); return { minX: q.cx - 10, maxX: q.cx + 10, minY: q.cy - 10, maxY: q.cy + 10, cx: q.cx, cy: q.cy, w: 20, h: 20 }; })();
     var z0 = t ? (t.z || 0) : (screwSide(c) ? (c.z || 0) : (c.z || 0)), z1 = t ? objTop(t) : z0 + Math.max(c.h || 10, 1);
     var d = screwSide(c), ctr = shapeBox(c), cx = t ? ctr.cx : b.cx, cy = t ? ctr.cy : b.cy;
     if (t) { cx = Math.max(b.minX, Math.min(b.maxX, cx)); cy = Math.max(b.minY, Math.min(b.maxY, cy)); }
-    if (!d) { c.z = z0; c.h = z1 - z0; c.raw = G.circlePts(cx, cy, (SCREWS[shp(c, 'M')] || SCREWS[3])[0] / 2, 48); touch(c); return; }
+    if (!d) { c.z = z0; c.h = z1 - z0; c.raw = G.circlePts(cx, cy, screwHoleD(c) / 2, 48); touch(c); return; }
     var u = SCREW_SIDE[d], E = d === 'front' ? [cx, b.minY] : d === 'back' ? [cx, b.maxY] : d === 'left' ? [b.minX, cy] : [b.maxX, cy];
     setScrewAxis(c, E, u, Math.abs(u[0]) ? b.w : b.h, (z0 + z1) / 2);
   }
@@ -5035,7 +5117,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
   function screwCuts(c, mem) {
     var T = SCREWS[shp(c, 'M')] || SCREWS[3], head = shp(c, 'head'), out = [];
-    if (screwSide(c)) return sideScrewCuts(c, T, head);
+    if (screwSide(c)) return sideScrewCuts(c, head === 'pilot' || head === 'thread' ? [screwHoleD(c)].concat(T.slice(1)) : T, head === 'thread' ? 'pilot' : head);
     var b = shapeBox(c), cx = b.cx, cy = b.cy, z0 = c.z || 0, len = Math.max(0.2, c.h || S.T), z1 = z0 + len, up = shp(c, 'dir') === 'up';
     // the head end sits on the part's real surface, even if the part was made taller or shorter after the screw went in
     var sf = mem ? surfaceAt(mem, cx, cy, !up) : null;
@@ -5047,6 +5129,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     var circ = function (d) { return G.circlePts(cx, cy, d / 2, 48); };
     // d0..d1 measured in from the face the head is on
     var band = function (pts, d0, d1) { out.push(up ? { pts: pts, z0: z0 + d0, z1: z0 + d1 } : { pts: pts, z0: z1 - d1, z1: z1 - d0 }); };
+    if (head === 'pilot') { band(circ(screwHoleD(c)), -0.5, len); return out; }
+    if (head === 'thread') return G.threadHoleSlices(shp(c, 'M'), screwFit(c), cx, cy, up ? z0 : z1, up ? 1 : -1, len, shp(c, 'pitch') !== 'iso');
     band(circ(T[0]), -0.5, len + 0.5);
     if (head === 'csk') {
       var dep = (T[1] - T[0]) / 2, n = Math.max(3, Math.ceil(dep / 0.2));
@@ -5062,7 +5146,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function sideScrewCuts(c, T, head) {
     // a sideways hole: stacked thin flat slices, each as wide as the hole is at that height
     var ax = screwAxis(c), E = ax.E, u = ax.u, n = [-u[1], u[0]], L = ax.L, zc = ax.zc, out = [];
-    var dep = (T[1] - T[0]) / 2, cbE = Math.min(T[3], L - 0.6), nutA = L - Math.min(T[5] + 0.2, L - 0.6), Rc = (T[4] + 0.3) / Math.sqrt(3), nut = shp(c, 'nut');
+    var dep = (T[1] - T[0]) / 2, cbE = Math.min(T[3], L - 0.6), nutA = L - Math.min(T[5] + 0.2, L - 0.6), Rc = (T[4] + 0.3) / Math.sqrt(3), nut = head !== 'pilot' && shp(c, 'nut');
     var wAt = function (a, t) {
       var w = 0, r = T[0] / 2, at = Math.abs(t);
       if (head === 'csk' && a <= dep) r = Math.max(r, T[1] / 2 - Math.max(0, a));
@@ -5071,12 +5155,12 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       if (nut && a >= nutA && at < Rc * Math.sqrt(3) / 2) w = Math.max(w, Rc - at / Math.sqrt(3));
       return w;
     };
-    var as = [-0.5, L + 0.5], brk = [0];
+    var as = [-0.5, head === 'pilot' ? L : L + 0.5], brk = [0];
     if (head === 'csk') { for (var q = 0; q <= dep + 1e-9; q += Math.min(0.15, dep / 4)) as.push(q); brk.push(dep); }
     if (head === 'cbore') brk.push(cbE);
     if (nut) brk.push(nutA);
     brk.forEach(function (x) { as.push(x - 1e-3, x + 1e-3); });
-    as = as.filter(function (x) { return x >= -0.5 && x <= L + 0.5; }).sort(function (p, q2) { return p - q2; });
+    as = as.filter(function (x) { return x >= -0.5 && x <= (head === 'pilot' ? L : L + 0.5); }).sort(function (p, q2) { return p - q2; });
     var R = screwBandR(c), step = 0.3, ns = Math.max(4, Math.ceil(2 * R / step)), dz = 2 * R / ns;
     var P = function (a, w) { return [E[0] + u[0] * a + n[0] * w, E[1] + u[1] * a + n[1] * w]; };
     for (var i = 0; i < ns; i++) {
@@ -5094,9 +5178,10 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function addScrew(s) {
     var M = S.screw.M, T = SCREWS[M], b = shapeBox(s);
     snapshot();
-    var sc = { id: S.nextId++, kind: 'screw', raw: G.circlePts(b.cx, b.cy, T[0] / 2, 48), holes: [], smooth: 0, role: 'hole', z: s.z || 0, h: objTop(s) - (s.z || 0), through: false, M: M, head: S.screw.head, nut: S.screw.nut, dir: S.screw.dir || 'down' };
+    var sc = { id: S.nextId++, kind: 'screw', raw: G.circlePts(b.cx, b.cy, T[0] / 2, 48), holes: [], smooth: 0, role: 'hole', z: s.z || 0, h: objTop(s) - (s.z || 0), through: false, M: M, head: S.screw.head, nut: S.screw.nut, dir: S.screw.dir || 'down', fit: S.screw.fit || 0.2, pitch: S.screw.pitch || 'coarse' };
     if (s.plate) sc.plate = s.plate;
     placeScrew(sc, s);
+    if (isBlind(sc)) makeBlind(sc);
     addObj(sc); S.sel = sc.id; changed(true);
     toast(screwSide(sc) ? 'Screw hole added in the ' + sc.dir + ' face, half way up. Set its height and length on the right.' : 'Screw hole added in the middle. Drag it where you want it.', 4000);
   }
@@ -7066,6 +7151,34 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       toast('Jar and cap made. The cap prints top-down; flip it over to screw it on.', 6000);
     };
   }
+  function boltDialog() {
+    var m = $('#modal'), B = S.bolt;
+    var opt = function (list, v) { return list.map(function (o) { return '<option value="' + o[0] + '"' + (String(o[0]) === String(v) ? ' selected' : '') + '>' + o[1] + '</option>'; }).join(''); };
+    m.innerHTML = '<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="bdt"><h2 id="bdt">Bolt and nut</h2>' +
+      '<p class="note">Makes a printed bolt with metric threads, and a matching nut if you want one. It screws into Threaded screw holes of the same size.</p>' +
+      '<div class="field"><label class="lbl" for="bM">Size</label><select id="bM">' + opt([[3, 'M3'], [4, 'M4'], [5, 'M5'], [6, 'M6'], [8, 'M8'], [10, 'M10'], [12, 'M12']], B.M) + '</select></div>' +
+      '<div class="field"><label class="lbl" for="bL">Length under the head</label><div class="stepper"><label class="num"><input type="number" inputmode="decimal" id="bL" value="' + B.len + '" min="4" max="150" step="1"><span>mm</span></label></div></div>' +
+      '<div class="field"><label class="lbl" for="bH">Head</label><select id="bH">' + opt([['hex', 'Hex'], ['round', 'Round'], ['knob', 'Thumb knob'], ['none', 'None (threaded rod)']], B.head) + '</select></div>' +
+      '<div class="field"><label class="lbl" for="bP">Threads</label><select id="bP">' + opt([['coarse', 'Coarse (prints best, for printed holes and nuts)'], ['iso', 'Metric (also fits metal nuts)']], B.pitch) + '</select></div>' +
+      '<div class="field"><label class="lbl" for="bF">Thread fit</label><select id="bF">' + opt([[0.1, 'Snug'], [0.2, 'Normal'], [0.3, 'Loose']], B.fit) + '</select></div>' +
+      '<label class="toggle"><span>Matching nut</span><input type="checkbox" id="bN"' + (B.nut ? ' checked' : '') + '></label>' +
+      '<p class="note">Print the bolt standing on its head. M5 and up print well; M3 and M4 are fragile, so use 0.12 mm layers and go slowly. Use the same threads and fit on the bolt and the hole or nut it goes into.</p>' +
+      '<div class="btns"><button class="ghost" id="bNo">Cancel</button><button class="primary" id="bYes">Make it</button></div></div>';
+    m.classList.add('show');
+    $('#bNo').onclick = function () { m.classList.remove('show'); };
+    $('#bYes').onclick = function () {
+      B.M = +$('#bM').value || 6; B.len = Math.max(4, Math.min(150, +$('#bL').value || 16)); B.head = $('#bH').value; B.fit = +$('#bF').value || 0.2; B.nut = $('#bN').checked; B.pitch = $('#bP').value;
+      m.classList.remove('show');
+      var r; try { r = G.boltParts({ M: B.M, len: B.len, head: B.head, c: B.fit, coarse: B.pitch !== 'iso' }); } catch (e) { return toast('Could not make that bolt.'); }
+      var c = viewCenter(), gap = r.headR + r.T.af / Math.sqrt(3) + 6;
+      snapshot();
+      r.bolt.transform(function (x, y, z) { return [x + c[0] - (B.nut ? gap / 2 : 0), y + c[1], z]; });
+      var a = meshShape(r.bolt, 'M' + B.M + ' × ' + B.len + ' bolt');
+      if (B.nut) { r.nut.transform(function (x, y, z) { return [x + c[0] + gap / 2, y + c[1], z]; }); meshShape(r.nut, 'M' + B.M + ' nut'); }
+      S.sel = a.id; changed(true);
+      toast('M' + B.M + ' bolt' + (B.nut ? ' and nut' : '') + ' made. Print the bolt standing on its head.', 6000);
+    };
+  }
   function importFile(file) {
     var name = file.name || 'model', ext = (name.split('.').pop() || '').toLowerCase();
     if (ext === 'json') return openProjectFile(file);
@@ -7283,7 +7396,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
 
   /* ---------------- panels ---------------- */
-  var SHP_DEF = { edgeT: 'none', edgeTs: 2, edgeB: 'none', edgeBs: 0.6, flareT: 'none', flareTs: 1.5, flareB: 'none', flareBs: 1.5, M: 3, head: 'csk', nut: false, dir: 'down' };
+  var SHP_DEF = { edgeT: 'none', edgeTs: 2, edgeB: 'none', edgeBs: 0.6, flareT: 'none', flareTs: 1.5, flareB: 'none', flareBs: 1.5, M: 3, head: 'csk', nut: false, dir: 'down', fit: 0.2, pitch: 'coarse' };
   function shp(s, k) { return s[k] != null ? s[k] : SHP_DEF[k]; }
   function getPath(p) {
     if (p === 'dec.depth') { var dd = shapeById(S.sel); return dd ? Math.round((dd.layers || 3) * LAYER * 10) / 10 : 0; }
@@ -7320,7 +7433,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       return;
     }
     if (p.indexOf('cn.') === 0) { var c1 = shapeById(S.sel); if (c1) { snapshot(); c1[p.slice(3)] = v; } return; }
-    if (p.indexOf('shp.') === 0) { var s4 = shapeById(S.sel); if (s4) { snapshot(); s4[p.slice(4)] = v; if (s4.kind === 'screw') { if (p === 'shp.dir') placeScrew(s4, screwTarget(s4)); else if (p === 'shp.M' || p === 'shp.head' || p === 'shp.nut') refreshScrew(s4); } } return; }
+    if (p.indexOf('shp.') === 0) { var s4 = shapeById(S.sel); if (s4) { snapshot(); var wasBlind = s4.kind === 'screw' && isBlind(s4); s4[p.slice(4)] = v; if (s4.kind === 'screw') { if (p === 'shp.dir' || (p === 'shp.head' && wasBlind !== isBlind(s4))) { placeScrew(s4, screwTarget(s4)); if (isBlind(s4)) makeBlind(s4); } else if (p === 'shp.M' || p === 'shp.head' || p === 'shp.nut' || p === 'shp.fit' || p === 'shp.pitch') refreshScrew(s4); } } return; }
     if (p.indexOf('scr.') === 0) { var s5 = shapeById(S.sel); if (s5 && s5.kind === 'screw' && screwSide(s5)) { snapshot(); var a5 = screwAxis(s5); if (p === 'scr.zc') setScrewAxis(s5, a5.E, a5.u, a5.L, v); else if (p === 'scr.len') setScrewAxis(s5, a5.E, a5.u, Math.max(1, v), a5.zc); } return; }
     if (p.indexOf('sel.') === 0) {
       var s = shapeById(S.sel); if (!s) return;
@@ -7423,7 +7536,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       // in 3D the bar under the view already has + Sphere and + Jar, so they only show here in 2D
       var vb = '<button class="ghost" data-act="vars">Named sizes' + (S.vars.length ? ' (' + S.vars.length + ')' : '') + '</button><button class="ghost" data-act="printer">Printer: ' + PR().name + '</button>';
       h += S.view3d ? '<div class="btns"><button class="ghost" data-act="lib-open">My parts</button>' + vb + '</div>'
-        : '<div class="btns"><button class="ghost" data-act="add-jar">Make a screw-top jar</button><button class="ghost" data-act="lib-open">My parts</button></div><div class="btns"><button class="ghost" data-act="add-sphere">Make a sphere</button>' + vb + '</div>';
+        : '<div class="btns"><button class="ghost" data-act="add-jar">Make a screw-top jar</button><button class="ghost" data-act="add-bolt">Make a bolt</button><button class="ghost" data-act="lib-open">My parts</button></div><div class="btns"><button class="ghost" data-act="add-sphere">Make a sphere</button>' + vb + '</div>';
       if (GS().length) h += saveButtons('Save this plate') + '<button class="danger" data-act="clear">Clear this plate</button>';
       if (traceSess && traceSess.ids.length) h += traceControls();
       return h;
@@ -7472,7 +7585,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     h += '</div>';
     if (S.plates.length > 1) h += '<div class="box"><h3>Plate</h3><p class="note">Moves this whole part (everything joined to it) to another plate.</p><div class="field"><select data-moveplate="1" aria-label="Move to plate"><option value="">Move to plate…</option>' +
       S.plates.filter(function (p) { return p.id !== S.plate; }).map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('') + '</select></div></div>';
-    if (!isHole) h += '<div class="box"><h3>Screw hole</h3>' + seg('screw.M', 'Size', [['2','M2'],['2.5','M2.5'],['3','M3'],['4','M4'],['5','M5'],['6','M6'],['8','M8']]) + seg('screw.head', 'Head', [['flat', 'Plain'], ['csk', 'Countersunk'], ['cbore', 'Counterbore']]) + toggle('screw.nut', 'Hex nut pocket at the far end') + seg('screw.dir', 'Head on which face', [['down', 'Top'], ['up', 'Bottom'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']]) + '<button class="ghost" data-act="add-screw">Add screw hole</button></div>';
+    if (!isHole) h += '<div class="box"><h3>Screw hole</h3>' + seg('screw.M', 'Size', [['2','M2'],['2.5','M2.5'],['3','M3'],['4','M4'],['5','M5'],['6','M6'],['8','M8']]) + seg('screw.head', 'Head', [['flat', 'Plain'], ['csk', 'Sunken'], ['cbore', 'Bore'], ['pilot', 'Pilot'], ['thread', 'Threaded']]) + (S.screw.head === 'pilot' ? '<p class="note">A pilot hole is smaller than the screw, so a bought screw cuts its own threads in the plastic.</p>' : S.screw.head === 'thread' ? seg('screw.pitch', 'Threads', [['coarse', 'Coarse (prints best)'], ['iso', 'Metric (fits metal)']]) + seg('screw.fit', 'Thread fit', [['0.1', 'Snug'], ['0.2', 'Normal'], ['0.3', 'Loose']]) + '<p class="note">Threads made in the hole, to match the bolts from Make a bolt. Use the same threads and fit on both.</p>' : toggle('screw.nut', 'Hex nut pocket at the far end')) + seg('screw.dir', 'Head on which face', [['down', 'Top'], ['up', 'Bottom'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']]) + '<button class="ghost" data-act="add-screw">Add screw hole</button></div>';
     h += repeatBox(s);
     if (!isHole && !isMesh) h += '<div class="box"><h3>Stand it up</h3><p class="note">Draw the side view (like a keel, fin or sign): up the screen becomes up. It gets a thickness and stands on its bottom edge.</p>' +
       stepper('stand.t', 'Thickness', 'mm', 0.5, 0.4, 100, 1) + stepper('stand.taper', 'Thickness at the bottom edge', '%', 10, 0, 100, 0) +
@@ -7580,11 +7693,16 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     var T = SCREWS[shp(s, 'M')], h = '<h2>' + esc(shapeLabel(s)) + '</h2><p class="sub">Drag it to move it. It cuts into whatever it overlaps.</p>';
     h += '<div class="field"><label class="lbl" for="objname">Name</label><input type="text" id="objname" class="txt" data-name="1" maxlength="40" value="' + esc(s.name || '') + '" placeholder="Screw hole" autocomplete="off"></div>';
     h += seg('shp.M', 'Screw size', [['2','M2'],['2.5','M2.5'],['3','M3'],['4','M4'],['5','M5'],['6','M6'],['8','M8']]);
-    h += seg('shp.head', 'Head', [['flat', 'Plain'], ['csk', 'Countersunk'], ['cbore', 'Counterbore']]);
+    h += seg('shp.head', 'Head', [['flat', 'Plain'], ['csk', 'Sunken'], ['cbore', 'Bore'], ['pilot', 'Pilot'], ['thread', 'Threaded']]);
     h += seg('shp.dir', 'Head on which face', [['down', 'Top'], ['up', 'Bottom'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']]);
-    h += toggle('shp.nut', 'Hex nut pocket at the far end');
+    var pil = isPilot(s), thr = isThread(s);
+    if (thr) h += seg('shp.pitch', 'Threads', [['coarse', 'Coarse (prints best)'], ['iso', 'Metric (fits metal)']]);
+    if (thr) h += seg('shp.fit', 'Thread fit', [['0.1', 'Snug'], ['0.2', 'Normal'], ['0.3', 'Loose']]);
+    if (!pil && !thr) h += toggle('shp.nut', 'Hex nut pocket at the far end');
     var side = screwSide(s), far = { down: 'bottom', up: 'top', front: 'back', back: 'front', left: 'right', right: 'left' }[shp(s, 'dir')] || 'bottom', near = { down: 'top', up: 'bottom' }[shp(s, 'dir')] || shp(s, 'dir');
-    h += '<p class="note">Hole ' + fmt(T[0], 1) + ' mm' + (shp(s, 'head') === 'csk' ? ', countersink ' + fmt(T[1], 1) + ' mm' : shp(s, 'head') === 'cbore' ? ', head pocket ' + fmt(T[2], 1) + ' mm × ' + fmt(T[3], 1) + ' deep' : '') + (shp(s, 'nut') ? ', nut pocket ' + fmt(T[4] + 0.3, 1) + ' mm across flats' : '') + '. The head is on the ' + near + (side ? ' face' : '') + '; the nut goes in from the ' + far + '.' + (side ? ' Sideways holes print fine up to about M5 without supports.' : '') + '</p>';
+    if (pil) h += '<p class="note">Pilot hole ' + fmt(screwHoleD(s), 1) + ' mm: the screw cuts its own threads as you drive it in. It stops 1.2 mm short of the ' + far + ' so the tip doesn\'t poke through; set the length to suit your screw. Put a sunken or plain hole in the piece on top, line the two up, and the pieces pull together flat.' + (side ? ' Sideways holes print fine up to about M5 without supports.' : '') + '</p>';
+    else if (thr) h += '<p class="note">' + (side ? 'Threads only go in holes from the top or bottom, so from the side this is made as a ' + fmt(screwHoleD(s), 1) + ' mm pilot hole. ' : 'M' + shp(s, 'M') + ' × ' + G.threadInfo(shp(s, 'M'), shp(s, 'pitch') !== 'iso').P + ' threads' + (shp(s, 'pitch') !== 'iso' ? ' (coarse, for printed bolts from Make a bolt)' : ' (standard metric)') + (+shp(s, 'M') < 5 ? '. Below M5 printed threads are fragile, so 0.12 mm layers help' : '') + '. It stops 1.2 mm short of the ' + far + '; set the length to suit your bolt. ') + 'Put a sunken or plain hole in the piece on top and the pieces pull together flat.</p>';
+    else h += '<p class="note">Hole ' + fmt(T[0], 1) + ' mm' + (shp(s, 'head') === 'csk' ? ', countersink ' + fmt(T[1], 1) + ' mm' : shp(s, 'head') === 'cbore' ? ', head pocket ' + fmt(T[2], 1) + ' mm × ' + fmt(T[3], 1) + ' deep' : '') + (shp(s, 'nut') ? ', nut pocket ' + fmt(T[4] + 0.3, 1) + ' mm across flats' : '') + '. The head is on the ' + near + (side ? ' face' : '') + '; the nut goes in from the ' + far + '.' + (side ? ' Sideways holes print fine up to about M5 without supports.' : '') + '</p>';
     if (side) h += '<div class="box"><h3>Height and depth</h3>' + stepper('scr.zc', 'Height of the hole center', 'mm', 0.5, 0, 255, 1) + stepper('scr.len', 'Length (in from the ' + near + ')', 'mm', 0.5, 1, 300, 1) + '<p class="note">Changing the face puts it back at the middle of the part it sits in.</p></div>';
     else h += '<div class="box"><h3>Height</h3>' + stepper('sel.z', 'Bottom of the hole', 'mm', 0.5, 0, 255, 1) + stepper('sel.h', 'Length', 'mm', 0.5, 0.4, 256, 1) + '<p class="note">The head always sits on the part\'s ' + near + ' surface, even if you change the part\'s height later.</p></div>';
     h += '<div class="box"><h3>Position <span class="note" style="font-weight:400">(center)</span></h3>' + stepper('sel.cx', 'X', 'mm', 1, -300, 300, 1) + stepper('sel.cy', 'Y', 'mm', 1, -300, 300, 1) + '</div>';
@@ -7791,7 +7909,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     } else if (S.tab === 'draw' && S.view3d && S.placing) {
       h = '<div class="hudbar" style="width:auto;padding:8px 8px 8px 16px"><span style="font-weight:600">Tap the spot on the object where the inlay goes</span><button class="ghost" data-act="place-cancel">Cancel</button></div>';
     } else if (S.tab === 'draw' && S.view3d) {
-      h = '<div class="hudbar" style="width:auto;padding:8px"><button class="ghost" data-act="add-box">+ Box</button><button class="ghost" data-act="add-cyl">+ Cylinder</button><button class="ghost" data-act="add-sphere">+ Sphere</button><button class="ghost" data-act="add-jar">+ Jar</button><button class="ghost" data-act="import">Import</button><span class="note" style="margin-left:6px;max-width:220px">' + (S.tool === 'select' ? 'Select tool: drag a box on the plate to pick everything inside it · drag off the plate to turn the view' : 'Tap to select · drag the arrows, cubes or ring to move, resize or turn · drag empty space to look around · Select tool (or Ctrl) + drag on the plate picks with a box') + '</span></div>';
+      h = '<div class="hudbar" style="width:auto;padding:8px"><button class="ghost" data-act="add-box">+ Box</button><button class="ghost" data-act="add-cyl">+ Cylinder</button><button class="ghost" data-act="add-sphere">+ Sphere</button><button class="ghost" data-act="add-jar">+ Jar</button><button class="ghost" data-act="add-bolt">+ Bolt</button><button class="ghost" data-act="import">Import</button><span class="note" style="margin-left:6px;max-width:220px">' + (S.tool === 'select' ? 'Select tool: drag a box on the plate to pick everything inside it · drag off the plate to turn the view' : 'Tap to select · drag the arrows, cubes or ring to move, resize or turn · drag empty space to look around · Select tool (or Ctrl) + drag on the plate picks with a box') + '</span></div>';
     } else if (S.tab === 'inlay' && !S.view3d) h = '<div class="hint">Drag the inlay to move it · drag a corner to resize · two fingers to zoom</div>';
     hud.innerHTML = h;
     var op = $('#objpick');
@@ -7964,6 +8082,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       case 'dsrc-pattern': if (s && s.kind === 'decal') { snapshot(); s.src = 'pattern'; if (!s.ph) s.ph = Math.round((s.w || 40) * 0.6); fitJarDecal(s); changed(true); } break;
       case 'add-box': addSolid('rect'); break;
       case 'add-jar': jarDialog(); break;
+      case 'add-bolt': boltDialog(); break;
       case 'add-sphere': sphereDialog(); break;
       case 'vars': varsDialog(); break;
       case 'printer': printerDialog(); break;
@@ -8375,7 +8494,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       $('#mpClose').onclick = function () { m.classList.remove('show'); };
     });
   }
-  var BACKUP_SETTINGS = ['handles', 'snap', 'fingerDraw', 'lock', 'wall', 'floorT', 'openLine', 'lineW', 'T', 'knitTex', 'seam', 'tiltStep', 'filaments', 'lid', 'screw', 'jar', 'rep', 'stand', 'loft', 'sphere'];
+  var BACKUP_SETTINGS = ['handles', 'snap', 'fingerDraw', 'lock', 'wall', 'floorT', 'openLine', 'lineW', 'T', 'knitTex', 'seam', 'tiltStep', 'filaments', 'lid', 'screw', 'bolt', 'jar', 'rep', 'stand', 'loft', 'sphere'];
   function backupAll() {
     toast('Packing up everything\u2026', 3000);
     Promise.all([idbAll('proj:'), idbAll('font:')]).then(function (r) {

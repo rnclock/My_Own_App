@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.42.** Tap **?** in the app to see which version you have.
+**Version 1.43.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -180,12 +180,20 @@ With both pieces kept, each becomes its own object, moved apart a little; a flat
 2. Turn on **Click-in** if you want a small bump on the lip that clicks into a groove in the box.
 3. Tap **Make the lid**. It appears beside the box, upside down and ready to print, as a group named after the box.
 
-**Screw holes.** In a part's panel, **Screw hole**: pick **M2** to **M8**, a **Head** (**Plain**, **Countersunk** or **Counterbore**), optionally a **Hex nut pocket at the far end**, and **Head on which face**: **Top**, **Bottom**, **Front**, **Back**, **Left** or **Right**. Tap **Add screw hole**.
+**Screw holes.** In a part's panel, **Screw hole**: pick **M2** to **M8**, a **Head**, optionally a **Hex nut pocket at the far end**, and **Head on which face**: **Top**, **Bottom**, **Front**, **Back**, **Left** or **Right**. Tap **Add screw hole**. The heads:
+
+- **Plain:** a straight clearance hole; the screw slides through.
+- **Sunken:** a countersink so a flat-head screw sits flush.
+- **Bore:** a counterbore pocket so a round or socket head sits below the surface.
+- **Pilot:** a hole a little smaller than the screw (M3 is 2.6 mm), so a bought screw cuts its own threads as you drive it in. It stops 1.2 mm short of the far side so the tip doesn't poke through; set **Length** to suit your screw. To join two pieces, put a **Sunken** (or **Plain**) hole in the top piece and a **Pilot** hole in the same spot on the part underneath; the screw pulls them together flat.
+- **Threaded:** real threads in the hole, for bolts you print with **Make a bolt**. Pick **Threads** (**Coarse** prints best and grips plastic better; **Metric** is standard and fits metal screws) and a **Thread fit** (**Snug**, **Normal** or **Loose**). Use the same threads and fit as the bolt. Like a pilot hole it stops 1.2 mm short of the far side. Threads only go in holes from the top or bottom; on a side face it's made as a pilot hole. Below M5 printed threads are fragile.
 
 - **Top or Bottom:** it lands in the middle; drag it into place. The head always sits on the part's real top (or bottom) surface, even on rounded parts or after you change the part's height.
 - **Front, Back, Left or Right:** the hole runs sideways, level with the plate, from that face into the part. It starts centered and half way up. Set **Height of the hole center** and **Length** in its panel, and drag it along the face to move it. Changing the face puts it back in the middle of the part. Sideways holes print without supports up to about M5.
 
 **Screw-top jar.** Tap **+ Jar** in 3D (or, in 2D, **Make a screw-top jar** in the panel with nothing selected). Set **Inside diameter**, **Inside height**, **Wall thickness**, **Thread pitch** and **Thread gap**, then **Make the jar**. You get the jar and a ridged cap. The cap prints top-down; flip it over to screw it on. Don't resize the jar or cap afterward, or the threads won't match; make a new one instead.
+
+**Bolts and nuts.** Tap **+ Bolt** in 3D (or, in 2D, **Make a bolt** in the panel with nothing selected). Pick the **Size** (M3 to M12), **Length under the head**, **Head** (**Hex**, **Round**, **Thumb knob** or **None** for a threaded rod), **Threads** (**Coarse** or **Metric**) and **Thread fit**, and turn on **Matching nut** if you want one. Tap **Make it**. Print the bolt standing on its head. Use the same threads and fit on the bolt and the **Threaded** hole or nut it goes into. M5 and up print well; M3 and M4 are fragile, so use 0.12 mm layers or bought screws with **Pilot** holes. The nut also fits the hex nut pockets of screw holes the same size.
 
 **Sphere.** Tap **+ Sphere** in 3D (or, in 2D, **Make a sphere** in the panel with nothing selected). Set the **Diameter**, turn on **Hollow inside** for a shell and set its **Wall thickness**, and give it a small **Flat spot on the bottom** (about 1 mm) so it sticks to the plate. A solid sphere needs tree supports on the build plate. A hollow one prints best cut in half (**Cut → Flat across** at half its height), each half printed rim-down, then glued; add **Alignment pegs** between the halves to line them up.
 
@@ -454,7 +462,7 @@ There are two kinds of saving. A **project** is your work in progress; a **print
 
 **Moving everything to another device**
 
-1. In **Project**, tap **Back up everything**. You get one `PrintSketch-backup-date.zip` with the project on screen, all of **My projects**, **My parts**, the fonts you added, your colors and settings (including lid, screw, jar, repeat, stand-up, blend and sphere settings), and each project's printer and named sizes.
+1. In **Project**, tap **Back up everything**. You get one `PrintSketch-backup-date.zip` with the project on screen, all of **My projects**, **My parts**, the fonts you added, your colors and settings (including lid, screw, bolt, jar, repeat, stand-up, blend and sphere settings), and each project's printer and named sizes.
 2. Copy the zip to the other device (Google Drive, email, a USB cable).
 3. There, tap **Project → Restore a backup…** and pick the zip.
 
