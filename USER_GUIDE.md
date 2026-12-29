@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.46.** Tap **?** in the app to see which version you have.
+**Version 1.47.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -62,7 +62,7 @@ Pick a tool on the left and draw on the grid. Every outline closes itself, and e
 | --- | --- |
 | **Pen** | Draw any outline with the S Pen. Smoothing cleans it up; adjust it with the **Smoothing** slider. |
 | **Lines** | Tap each corner. Tap the orange first dot (or **Finish shape**) to close it. |
-| **Rect** | Drag from one corner to the opposite corner. |
+| **Rect** | Drag from one corner to the opposite corner. For rounded corners, set **Corner round** under **Size** (for example 8 mm); it stays adjustable, works on hole rectangles too, and Make it a box and Edges follow the round corners. |
 | **Circle** | Drag from the center outward. |
 | **Text** | Type text, pick a font (see **Fonts** below), bold or italic, letter height and thickness. The letters come out as a group. |
 | **Photo** | Pick a photo of a sketch or logo. Use **Darkness cut-off** and **Traced width** to tune the outline, or turn on **Keep the colors** for a multi-color piece (see **Tracing a picture in color** below). Pick an **.svg** file and it comes in as exact shapes instead (see **SVG drawings** below). |
