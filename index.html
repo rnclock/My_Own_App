@@ -1464,6 +1464,78 @@ var G = (function () {
     return { jar: jar, cap: cap, Ro: Ro, Rc: Rc, H: H, capH: capH };
   }
 
+
+  /* ---------------- Deform cage: a grid of points around an object; moving a point reshapes the object near it ---------------- */
+  // split every triangle that crosses the plane (axis ax = val); shared edges are split once, so a closed mesh stays closed
+  function slicePlane(m, ax, val) {
+    var v = m.v, nV = v.length / 3, F = m.f, fc = m.fc, out = new Mesh(), d = new Float64Array(nV), i;
+    out.v = v.slice();
+    for (i = 0; i < nV; i++) { var q = v[i * 3 + ax] - val; d[i] = Math.abs(q) < 1e-7 ? 0 : q; }
+    var memo = new Map(), of = [], ofc = fc ? [] : null;
+    var cut = function (a, b) {
+      var key = a < b ? a * nV + b : b * nV + a, hit = memo.get(key); if (hit != null) return hit;
+      var t = d[a] / (d[a] - d[b]), x = v[a * 3] + (v[b * 3] - v[a * 3]) * t, y = v[a * 3 + 1] + (v[b * 3 + 1] - v[a * 3 + 1]) * t, z = v[a * 3 + 2] + (v[b * 3 + 2] - v[a * 3 + 2]) * t;
+      var p = [x, y, z]; p[ax] = val; var k = out.addV(p[0], p[1], p[2]); memo.set(key, k); return k;
+    };
+    var put = function (a, b, c, col) { of.push(a, b, c); if (ofc) ofc.push(col); };
+    for (var t = 0; t < F.length; t += 3) {
+      var a = F[t], b = F[t + 1], c = F[t + 2], col = fc ? fc[t / 3] : 0;
+      var sa = Math.sign(d[a]), sb = Math.sign(d[b]), sc = Math.sign(d[c]);
+      if (!((sa > 0 || sb > 0 || sc > 0) && (sa < 0 || sb < 0 || sc < 0))) { put(a, b, c, col); continue; }
+      // turn the corners round (keeping the facing) so the odd one out comes first
+      var r = [a, b, c], sg = [sa, sb, sc], st = 0;
+      if (sa === 0 || sb === 0 || sc === 0) { st = sa === 0 ? 0 : sb === 0 ? 1 : 2; }
+      else st = (sa !== sb && sa !== sc) ? 0 : (sb !== sa && sb !== sc) ? 1 : 2;
+      var A = r[st], B = r[(st + 1) % 3], C = r[(st + 2) % 3];
+      if (sg[st] === 0) { var x = cut(B, C); put(A, B, x, col); put(A, x, C, col); }
+      else { var xb = cut(A, B), xc = cut(A, C); put(A, xb, xc, col); put(xb, B, C, col); put(xb, C, xc, col); }
+    }
+    out.f = of; if (ofc) out.fc = ofc;
+    return out;
+  }
+  // cage: {n (points per side), mode 'straight'|'curved', box [x0,y0,z0,x1,y1,z1], d: [[dx,dy,dz]] for i + n*(j + n*k)}
+  function cageSlice(m, cage) { // add enough edges for the shape to bend: at each grid line, and between them
+    var n = cage.n, per = cage.mode === 'curved' ? 8 : 4, out = m;
+    for (var ax = 0; ax < 3; ax++) {
+      var lo = cage.box[ax], hi = cage.box[ax + 3], L = hi - lo; if (!(L > 1e-6)) continue;
+      var k = (n - 1) * per;
+      for (var q = 1; q < k; q++) out = slicePlane(out, ax, lo + L * q / k);
+    }
+    return out === m ? m.clone() : out;
+  }
+  function cageW(t, n, curved) { // [[node, weight]] along one axis
+    var s = Math.max(0, Math.min(1, t)) * (n - 1), i0 = Math.min(n - 2, Math.floor(s)), f = s - i0;
+    if (n < 2) return [[0, 1]];
+    if (!curved) return [[i0, 1 - f], [i0 + 1, f]];
+    var f2 = f * f, f3 = f2 * f, cl = function (i) { return Math.max(0, Math.min(n - 1, i)); };
+    return [[cl(i0 - 1), (-f3 + 2 * f2 - f) / 2], [i0, (3 * f3 - 5 * f2 + 2) / 2], [i0 + 1, (-3 * f3 + 4 * f2 + f) / 2], [cl(i0 + 2), (f3 - f2) / 2]];
+  }
+  function cageMove(cage, x, y, z) { // how far the cage moves the point (x, y, z)
+    var b = cage.box, n = cage.n, cv = cage.mode === 'curved', d = cage.d;
+    var u = (b[3] - b[0]) > 1e-6 ? (x - b[0]) / (b[3] - b[0]) : 0, v = (b[4] - b[1]) > 1e-6 ? (y - b[1]) / (b[4] - b[1]) : 0, w = (b[5] - b[2]) > 1e-6 ? (z - b[2]) / (b[5] - b[2]) : 0;
+    var A = cageW(u, n, cv), B = cageW(v, n, cv), C = cageW(w, n, cv), o = [0, 0, 0];
+    for (var a = 0; a < A.length; a++) for (var bb = 0; bb < B.length; bb++) for (var c = 0; c < C.length; c++) {
+      var wt = A[a][1] * B[bb][1] * C[c][1]; if (!wt) continue;
+      var p = d[A[a][0] + n * (B[bb][0] + n * C[c][0])]; if (!p) continue;
+      o[0] += wt * p[0]; o[1] += wt * p[1]; o[2] += wt * p[2];
+    }
+    return o;
+  }
+  function cageApply(sliced, cage) {
+    var m = new Mesh(), v = sliced.v, nv = new Array(v.length);
+    for (var i = 0; i < v.length; i += 3) { var o = cageMove(cage, v[i], v[i + 1], v[i + 2]); nv[i] = v[i] + o[0]; nv[i + 1] = v[i + 1] + o[1]; nv[i + 2] = v[i + 2] + o[2]; }
+    m.v = nv; m.f = sliced.f.slice(); if (sliced.fc) m.fc = sliced.fc.slice();
+    return m;
+  }
+  function cageFrame(cage, F) { // carry an inlay's place on the surface (point + its three directions) through the cage
+    var mv = function (p) { var o = cageMove(cage, p[0], p[1], p[2]); return [p[0] + o[0], p[1] + o[1], p[2] + o[2]]; };
+    var o = mv(F.o), h = 0.5, dir = function (u) { var p = mv([F.o[0] + u[0] * h, F.o[1] + u[1] * h, F.o[2] + u[2] * h]); return [p[0] - o[0], p[1] - o[1], p[2] - o[2]]; };
+    var nz = function (a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+    var cr = function (a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; };
+    var r = nz(dir(F.r)), u = dir(F.u), n = nz(cr(r, u));
+    if (n[0] * F.n[0] + n[1] * F.n[1] + n[2] * F.n[2] < 0 && cr(F.r, F.u)[0] * F.n[0] + cr(F.r, F.u)[1] * F.n[1] + cr(F.r, F.u)[2] * F.n[2] > 0) n = [-n[0], -n[1], -n[2]];
+    return { o: o, r: r, u: nz(cr(n, r)), n: n };
+  }
   /* ---------------- Metric threads: printed bolts, nuts and threaded holes ---------------- */
   // ISO coarse pitch, hex size across flats, hex head height
   var BOLTS = { 2: [0.4, 4, 1.4], 2.5: [0.45, 5, 1.7], 3: [0.5, 5.5, 2], 4: [0.7, 7, 2.8], 5: [0.8, 8, 3.5], 6: [1, 10, 4], 8: [1.25, 13, 5.3], 10: [1.5, 16, 6.4], 12: [1.75, 18, 7.5] };
@@ -3305,7 +3377,7 @@ var G = (function () {
     rectPts: rectPts, circlePts: circlePts, smoothCircle: smoothCircle, roundRectPts: roundRectPts, transformPts: transformPts,
     Mesh: Mesh, threeMFPlates: threeMFPlates, simplifyMesh: simplifyMesh, extrude: extrude, box: box, xCylinder: xCylinder, checkClosed: checkClosed, signedVolume: signedVolume,
     plainPart: plainPart, inlayParts: inlayParts, hingeBox: hingeBox, hingeBoxParams: hingeBoxParams, lidRotate: lidRotate,
-    traceMask: traceMask, strokeRegions: strokeRegions, patternRegions: patternRegions, PATTERNS: PATTERNS, holeRegions: holeRegions, HOLE_PATTERNS: HOLE_PATTERNS, unionRegions: unionRegions, layerRegions: layerRegions, topColorRegions: topColorRegions, setInlaySeed: setInlaySeed, layeredPart: layeredPart, meshAndPrism: meshAndPrism, clipMeshAxis: clipMeshAxis, cutRegion: cutRegion, connFrame: connFrame, placeMesh: placeMesh, hingeParts: hingeParts, dovetailShapes: dovetailShapes, rayMesh: rayMesh, surfaceFrame: surfaceFrame, surfaceInlay: surfaceInlay, flatPatchInlay: flatPatchInlay, surfaceInlayWrap: surfaceInlayWrap, localCut: localCut, closeTJunctions: closeTJunctions, boxCut: boxCut, projectedInlay: projectedInlay, imprintInlay: imprintInlay, closedByIndex: closedByIndex, aroundInfo: aroundInfo, surfaceInlayAround: surfaceInlayAround, thruAround: thruAround, decodePaint: decodePaint, encodePaint: encodePaint, subdivideX: subdivideX, toFrame: toFrame, fromFrame: fromFrame, parseSTL: parseSTL, parse3MF: parse3MF, readZip: readZip, inflateRaw: inflateRaw, silhouette: silhouette, sliceMesh: sliceMesh, clipMesh: clipMesh, clipToPlate: clipToPlate, cutMesh: cutMesh, meshFlipWinding: meshFlipWinding, insetRegion: insetRegion, insetLevels: insetLevels, outsetRegion: outsetRegion, threadedJar: threadedJar, threadInfo: threadInfo, boltParts: boltParts, threadHoleSlices: threadHoleSlices, revSolid: revSolid, tubeSolid: tubeSolid, lathe: lathe, loft: loft, resampleRing: resampleRing, alignRing: alignRing, cupSolid: cupSolid, edgeSlabs: edgeSlabs, isConvex: isConvex, stlBinary: stlBinary, threeMF: threeMF, zip: zip, crc32: crc32
+    traceMask: traceMask, strokeRegions: strokeRegions, patternRegions: patternRegions, PATTERNS: PATTERNS, holeRegions: holeRegions, HOLE_PATTERNS: HOLE_PATTERNS, unionRegions: unionRegions, layerRegions: layerRegions, topColorRegions: topColorRegions, setInlaySeed: setInlaySeed, layeredPart: layeredPart, meshAndPrism: meshAndPrism, clipMeshAxis: clipMeshAxis, cutRegion: cutRegion, connFrame: connFrame, placeMesh: placeMesh, hingeParts: hingeParts, dovetailShapes: dovetailShapes, rayMesh: rayMesh, surfaceFrame: surfaceFrame, surfaceInlay: surfaceInlay, flatPatchInlay: flatPatchInlay, surfaceInlayWrap: surfaceInlayWrap, localCut: localCut, closeTJunctions: closeTJunctions, boxCut: boxCut, projectedInlay: projectedInlay, imprintInlay: imprintInlay, closedByIndex: closedByIndex, aroundInfo: aroundInfo, surfaceInlayAround: surfaceInlayAround, thruAround: thruAround, decodePaint: decodePaint, encodePaint: encodePaint, subdivideX: subdivideX, toFrame: toFrame, fromFrame: fromFrame, parseSTL: parseSTL, parse3MF: parse3MF, readZip: readZip, inflateRaw: inflateRaw, silhouette: silhouette, sliceMesh: sliceMesh, clipMesh: clipMesh, clipToPlate: clipToPlate, cutMesh: cutMesh, meshFlipWinding: meshFlipWinding, insetRegion: insetRegion, insetLevels: insetLevels, outsetRegion: outsetRegion, threadedJar: threadedJar, threadInfo: threadInfo, boltParts: boltParts, slicePlane: slicePlane, cageSlice: cageSlice, cageMove: cageMove, cageApply: cageApply, cageFrame: cageFrame, threadHoleSlices: threadHoleSlices, revSolid: revSolid, tubeSolid: tubeSolid, lathe: lathe, loft: loft, resampleRing: resampleRing, alignRing: alignRing, cupSolid: cupSolid, edgeSlabs: edgeSlabs, isConvex: isConvex, stlBinary: stlBinary, threeMF: threeMF, zip: zip, crc32: crc32
   };
 })();
 if (typeof module !== 'undefined') module.exports = G;
@@ -3651,7 +3723,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.44';
+  var VERSION = '1.45';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -3712,7 +3784,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       return parts.length ? j.slice(0, -1) + (j.length > 2 ? ',' : '') + parts.join(',') + '}' : j;
     }).join(',') + ']';
   }
-  function cleanShape(s) { var o = {}; for (var k in s) if (k !== '_c' && k !== '_mesh' && Object.prototype.hasOwnProperty.call(s, k)) o[k] = s[k]; o.z = s.z || 0; o.through = s.through !== false; o.fil = s.fil || 1; return o; }
+  function cleanShape(s) { var o = {}; for (var k in s) if (k !== '_c' && k !== '_mesh' && Object.prototype.hasOwnProperty.call(s, k)) o[k] = s[k]; o.z = s.z || 0; o.through = s.through !== false; o.fil = s.fil || 1; if (s.cage) o.cage = copyCage(s.cage); return o; }
+  function copyCage(c) { return Object.assign({}, c, { box: c.box.slice(), d: c.d.map(function (p) { return p.slice(); }), F0: Object.assign({}, c.F0 || {}) }); } // the base mesh is never changed in place, so it's shared
   var redoStack = [];
   var snapLock = false;
   function snapshot() { if (snapLock) return; undoStack.push(S.shapes.map(cleanShape)); if (undoStack.length > 60) undoStack.shift(); redoStack = []; }
@@ -3794,11 +3867,14 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function mapShape(s, f) {
     decalsOn(s.id).forEach(function (d) { if (!d.F) return; var o = f(d.F.o[0], d.F.o[1]); d.F = { o: [o[0], o[1], d.F.o[2]], r: d.F.r, u: d.F.u, n: d.F.n }; });
     s.raw = mapPts(s.raw, f); s.holes = (s.holes || []).map(function (h) { return mapPts(h, f); });
+    var live = s.kind === 'mesh' && cageLive(s), o0 = live ? f(0, 0) : null, o1 = live ? f(1, 0) : null, o2 = live ? f(0, 1) : null;
+    var shiftOnly = live && Math.abs(o1[0] - o0[0] - 1) < 1e-9 && Math.abs(o1[1] - o0[1]) < 1e-9 && Math.abs(o2[0] - o0[0]) < 1e-9 && Math.abs(o2[1] - o0[1] - 1) < 1e-9;
     if (s.kind === 'mesh') {
       var v = s.mesh.v, nv = new Array(v.length);
       for (var i = 0; i < v.length; i += 3) { var r = f(v[i], v[i + 1]); nv[i] = r[0]; nv[i + 1] = r[1]; nv[i + 2] = v[i + 2]; }
       s.mesh = { v: nv, f: s.mesh.f, fc: s.mesh.fc };
       s.sil = (s.sil || []).map(function (rg) { return { outer: mapPts(rg.outer, f), holes: rg.holes.map(function (h) { return mapPts(h, f); }) }; });
+      if (shiftOnly) cageShift(s, o0[0], o0[1], 0);
     }
     touch(s);
   }
@@ -3806,9 +3882,11 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function decalsZ(s, fz) { decalsOn(s.id).forEach(function (d) { if (d.F) d.F = { o: [d.F.o[0], d.F.o[1], fz(d.F.o[2])], r: d.F.r, u: d.F.u, n: d.F.n }; }); }
   function setMeshZ(s, fz) { // fz(z) -> z
     decalsZ(s, fz);
+    var live = cageLive(s), dz = fz(0), shiftOnly = live && Math.abs(fz(1) - dz - 1) < 1e-9;
     var v = s.mesh.v, nv = v.slice();
     for (var i = 2; i < nv.length; i += 3) nv[i] = fz(v[i]);
     s.mesh = { v: nv, f: s.mesh.f, fc: s.mesh.fc }; var b = meshOf(s).bounds(); s.z = b[2]; s.h = b[5] - b[2]; touch(s);
+    if (shiftOnly) cageShift(s, 0, 0, dz);
   }
   function refreshSilhouette(s) {
     var sil = G.silhouette(meshOf(s));
@@ -3861,6 +3939,86 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function scaleXY(s, kx, ky, ax, ay) { var b = shapeBox(s); if (ax == null) { ax = b.cx; ay = b.cy; } mapShape(s, function (x, y) { return [ax + (x - ax) * kx, ay + (y - ay) * ky]; }); }
   function scaleShape(s, k) { var b = shapeBox(s); mapShape(s, function (x, y) { return [b.cx + (x - b.cx) * k, b.cy + (y - b.cy) * k]; }); }
   function rotateShape(s, deg) { var b = shapeBox(s); rotateAbout(s, deg, b.cx, b.cy); }
+  /* ---------------- reshape with a grid of points (deform cage) ----------------
+     s.cage keeps the shape as it was before reshaping (base), the grid's box, and how far each grid point has moved.
+     The object's mesh is always rebuilt from the base, so points can be changed again later. */
+  var cageCache = new Map();
+  function meshKey(m) { var v = m.v, n = v.length; return n + ':' + m.f.length + ':' + v[0] + ':' + v[n >> 1] + ':' + v[n - 1]; }
+  function cageZeros(n) { var d = []; for (var i = 0; i < n * n * n; i++) d.push([0, 0, 0]); return d; }
+  function cageIsZero(c) { return c.d.every(function (p) { return !p[0] && !p[1] && !p[2]; }); }
+  function cageBase(c) { var m = new G.Mesh(); m.v = c.base.v; m.f = c.base.f; if (c.base.fc) m.fc = c.base.fc; return m; }
+  function cageNew(s, n) {
+    var b = meshOf(s).bounds(), F0 = {};
+    decalsOn(s.id).forEach(function (d) { if (d.F) F0[d.id] = d.F; });
+    return { n: n || 3, mode: 'straight', box: b, d: cageZeros(n || 3), base: { v: s.mesh.v, f: s.mesh.f, fc: s.mesh.fc }, F0: F0, sig: meshKey(s.mesh), lift: 0 };
+  }
+  function cageRun(s) {
+    var c = s.cage, base = cageBase(c), out;
+    if (cageIsZero(c)) out = base.clone();
+    else {
+      var key = c.n + '|' + c.mode + '|' + meshKey(base) + '|' + c.box.join(','), hit = cageCache.get(s.id), sl = hit && hit.key === key ? hit.sl : null;
+      if (!sl) { sl = G.cageSlice(base, c); cageCache.set(s.id, { key: key, sl: sl }); }
+      out = G.cageApply(sl, c);
+    }
+    var v = out.v, lo = Infinity, i; for (i = 2; i < v.length; i += 3) lo = Math.min(lo, v[i]);
+    var floor = Math.min(0, c.box[2]), lift = lo < floor ? floor - lo : 0; // keep it from going under the plate
+    if (lift) for (i = 2; i < v.length; i += 3) v[i] += lift;
+    s.mesh = { v: v, f: out.f, fc: out.fc };
+    decalsOn(s.id).forEach(function (d) { var F0 = c.F0 && c.F0[d.id]; if (!F0 || !d.F) return; var F = G.cageFrame(c, F0); F.o[2] += lift; d.F = F; });
+    c.lift = lift; refreshSilhouette(s); c.sig = meshKey(s.mesh);
+  }
+  function cageShift(s, dx, dy, dz) { // the object was only moved: move its grid with it
+    var c = s.cage; if (!c) return;
+    var v = c.base.v, nv = new Array(v.length);
+    for (var i = 0; i < v.length; i += 3) { nv[i] = v[i] + dx; nv[i + 1] = v[i + 1] + dy; nv[i + 2] = v[i + 2] + dz; }
+    c.base = { v: nv, f: c.base.f, fc: c.base.fc };
+    c.box = [c.box[0] + dx, c.box[1] + dy, c.box[2] + dz, c.box[3] + dx, c.box[4] + dy, c.box[5] + dz];
+    Object.keys(c.F0 || {}).forEach(function (k) { var F = c.F0[k]; c.F0[k] = { o: [F.o[0] + dx, F.o[1] + dy, F.o[2] + dz], r: F.r, u: F.u, n: F.n }; });
+    c.sig = meshKey(s.mesh);
+  }
+  function cageLive(s) { return s && s.cage && s.kind === 'mesh' && s.cage.sig === meshKey(s.mesh) ? s.cage : null; }
+  function dfmShape() {
+    if (!S.deform || S.tab !== 'draw' || !S.view3d || S.sel !== S.deform.id || multiOn()) return null;
+    var s = shapeById(S.deform.id); return s && cageLive(s) ? s : null;
+  }
+  function dfmIdx(c, i, j, k) { return i + c.n * (j + c.n * k); }
+  function dfmIJK(c, q) { var n = c.n; return [q % n, Math.floor(q / n) % n, Math.floor(q / (n * n))]; }
+  function dfmPos(c, q) { // where a grid point is now (it moves the surface there with it)
+    var t = dfmIJK(c, q), b = c.box, n = c.n, d = c.d[q];
+    return [b[0] + (b[3] - b[0]) * t[0] / (n - 1) + d[0], b[1] + (b[4] - b[1]) * t[1] / (n - 1) + d[1], b[2] + (b[5] - b[2]) * t[2] / (n - 1) + d[2] + (c.lift || 0)];
+  }
+  function dfmOuter(c, q) { var t = dfmIJK(c, q), n = c.n; return t.some(function (x) { return x === 0 || x === n - 1; }); }
+  function dfmName(c, q) {
+    var t = dfmIJK(c, q), n = c.n;
+    var nm = function (x, lo, hi) { return n === 2 ? (x ? hi : lo) : n === 3 ? [lo, 'middle', hi][x] : [lo, lo + '-middle', hi + '-middle', hi][x]; };
+    var parts = [nm(t[2], 'bottom', 'top'), nm(t[1], 'front', 'back'), nm(t[0], 'left', 'right')];
+    var all = parts.filter(function (x) { return x !== 'middle'; });
+    return all.length ? all.join(' ') : 'middle';
+  }
+  function dfmMirror(c, q) { var t = dfmIJK(c, q); return dfmIdx(c, c.n - 1 - t[0], t[1], t[2]); }
+  function dfmSet(s, q, d) { // move one point (and its mirror partner)
+    var c = s.cage; c.d[q] = [d[0], d[1], d[2]];
+    if (S.deform && S.deform.mirror) { var m = dfmMirror(c, q); if (m === q) c.d[q][0] = 0; else c.d[m] = [-d[0], d[1], d[2]]; }
+  }
+  function dfmRegrid(s, n) { // keep the reshape when changing how many points: read the new points off the old grid
+    var c = s.cage; if (n === c.n) return;
+    var b = c.box, d = [];
+    for (var k = 0; k < n; k++) for (var j = 0; j < n; j++) for (var i = 0; i < n; i++) {
+      var o = G.cageMove(c, b[0] + (b[3] - b[0]) * i / (n - 1), b[1] + (b[4] - b[1]) * j / (n - 1), b[2] + (b[5] - b[2]) * k / (n - 1));
+      d.push([Math.round(o[0] * 100) / 100, Math.round(o[1] * 100) / 100, Math.round(o[2] * 100) / 100]);
+    }
+    c.n = n; c.d = d; if (S.deform) S.deform.pt = null;
+  }
+  function dfmStart(s) {
+    if (!s || s.role === 'hole') return toast('Reshaping works on solid objects.');
+    snapshot();
+    toMeshShape(s);
+    var fresh = !s.cage || !cageLive(s);
+    if (fresh) { if (s.cage) toast('Started a new grid. The earlier reshape stays part of the shape.', 5000); s.cage = cageNew(s, s.cage ? s.cage.n : 3); }
+    S.deform = { id: s.id, pt: null, mirror: S.deform && S.deform.id === s.id ? S.deform.mirror : false };
+    if (!S.view3d) { S.view3d = true; renderPanel(); update3d(false); } else { renderPanel(); draw3d(true); }
+    renderHud();
+  }
   /* ---------------- selection of several objects, and groups ---------------- */
   function multiOn() { return S.multi && S.multi.length > 1 && S.multi.indexOf(S.sel) >= 0; }
   function selList() {
@@ -3871,6 +4029,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function groupMembers(s) { return s.grp ? GS().filter(function (x) { return x.grp === s.grp; }) : [s]; }
   function selectShape(s, additive) {
     S.hingeAngle = 0; S.cut = null;
+    if (S.deform && (!s || s.id !== S.deform.id || additive)) S.deform = null;
     if (!s) { S.sel = null; S.multi = []; return; }
     var mem = groupMembers(s);
     if (additive && (S.sel || multiOn())) {
@@ -4062,8 +4221,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     hs.forEach(function (h) { var d = Math.hypot(h[0] - l[0], h[1] - l[1]); if (d < bd) { bd = d; best = h; } });
     return best;
   }
-  function copyShapeGeom(s) { return { raw: s.raw, holes: s.holes, mesh: s.mesh, sil: s.sil, decals: decalsOn(s.id).map(function (d) { return [d, d.F]; }) }; }
-  function restoreGeom(s, o) { s.raw = o.raw; s.holes = o.holes; if (o.mesh) s.mesh = o.mesh; if (o.sil) s.sil = o.sil; (o.decals || []).forEach(function (x) { x[0].F = x[1]; }); touch(s); }
+  function copyShapeGeom(s) { return { raw: s.raw, holes: s.holes, mesh: s.mesh, sil: s.sil, cage: s.cage ? copyCage(s.cage) : null, decals: decalsOn(s.id).map(function (d) { return [d, d.F]; }) }; }
+  function restoreGeom(s, o) { s.raw = o.raw; s.holes = o.holes; if (o.mesh) s.mesh = o.mesh; if (o.sil) s.sil = o.sil; if (o.cage) s.cage = copyCage(o.cage); (o.decals || []).forEach(function (x) { x[0].F = x[1]; }); touch(s); }
   function doResize(g, w) {
     restoreList(g.orig);
     var b = g.b0, hx = g.h[2], hy = g.h[3];
@@ -6161,6 +6320,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     }
     measure3Items().forEach(function (it) { items.push(it); });
     if (!keepCam || !viewer.size) viewer.centerOn(all.length ? all : [new G.Mesh()]);
+    dfmItems().forEach(function (gi) { items.push({ mesh: gi.mesh, color: gi.color, overlay: true, alpha: gi.alpha }); if (gi.id) picks.push({ mesh: gi.pick || gi.mesh, id: gi.id, top: true }); });
     var gt = measure3On() ? null : gzTarget(); // after centerOn, so the handles are there from the first picture
     if (gt && viewer.size) gizmoItems(gt).forEach(function (gi) { items.push({ mesh: gi.mesh, color: gi.color, overlay: true, alpha: gi.alpha }); picks.push({ mesh: gi.pick, id: gi.id, top: true }); });
     viewer.setItems(items, keepCam);
@@ -6169,7 +6329,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   /* ---------------- 3D handles (move arrows, size handles, turning ring) ---------------- */
   var GZ = { mx: 60001, my: 60002, mz: 60003, sxp: 60004, sxn: 60005, syp: 60006, syn: 60007, szp: 60008, sall: 60009, rot: 60010 };
   function gzTarget() {
-    if (S.tab !== 'draw' || !S.view3d || S.cut || S.placing) return null;
+    if (S.tab !== 'draw' || !S.view3d || S.cut || S.placing || dfmShape()) return null;
     var l = selList(); return l.length ? l : null;
   }
   function gzBox(list) { var b = setBox(list); return { b: b, z0: b.z0, z1: b.z1, cx: b.cx, cy: b.cy, cz: (b.z0 + b.z1) / 2, hole: b.hole }; }
@@ -6220,6 +6380,79 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     var R = Math.hypot(b.w, b.h) / 2 + unit * 3;
     add(GZ.rot, '#f5a04a', tr(torus(R, unit * 0.32, 72, 8), g.cx, g.cy, g.z0 + 0.05), tr(torus(R, unit * 1.3, 72, 8), g.cx, g.cy, g.z0 + 0.05));
     return items;
+  }
+  var DFM = { base: 61000, ax: 60995, ay: 60996, az: 60997 };
+  var dfmDrag = null;
+  function dfmItems() {
+    var s = dfmShape(); if (!s || !viewer.size) return [];
+    var c = s.cage, n = c.n, unit = viewer.cam.dist * 0.0075, items = [], q, sel = S.deform.pt, act = dfmDrag ? dfmDrag.mode : null;
+    var lines = new G.Mesh();
+    for (q = 0; q < n * n * n; q++) {
+      if (!dfmOuter(c, q)) continue;
+      var t = dfmIJK(c, q), P = dfmPos(c, q);
+      [[1, 0, 0], [0, 1, 0], [0, 0, 1]].forEach(function (st) {
+        var t2 = [t[0] + st[0], t[1] + st[1], t[2] + st[2]]; if (t2[0] >= n || t2[1] >= n || t2[2] >= n) return;
+        var q2 = dfmIdx(c, t2[0], t2[1], t2[2]); if (!dfmOuter(c, q2)) return;
+        // only lines on the outside of the grid
+        var onFace = [0, 1, 2].some(function (a) { return (t[a] === 0 || t[a] === n - 1) && t[a] === t2[a]; }); if (!onFace) return;
+        lines.append(seg3(P, dfmPos(c, q2), unit * 0.18));
+      });
+      if (q === sel) continue;
+      if (act && act !== 'free') continue;
+      var moved = c.d[q][0] || c.d[q][1] || c.d[q][2];
+      items.push({ mesh: cubeAt(P[0], P[1], P[2], unit * 0.75), pick: cubeAt(P[0], P[1], P[2], unit * 1.8), color: moved ? '#f5a04a' : '#9db8ff', id: DFM.base + q, alpha: 0.9 });
+    }
+    items.unshift({ mesh: lines, color: '#9db8ff', alpha: 0.55 });
+    if (sel != null && c.d[sel]) {
+      var Ps = dfmPos(c, sel);
+      items.push({ mesh: cubeAt(Ps[0], Ps[1], Ps[2], unit * 1.05), pick: cubeAt(Ps[0], Ps[1], Ps[2], unit * 2), color: '#ffd84d', id: DFM.base + sel, alpha: 1 });
+      var len = unit * 6, gap = unit * 1.6, tr = function (m, x, y, z) { return m.transform(function (a, b2, d) { return [a + x, b2 + y, d + z]; }); };
+      var arrow = function (r, cr, ch) { var m = new G.Mesh(); m.append(G.xCylinder(0, 0, r, 0, 0, len, 12)); m.append(cone(cr, ch, 16).transform(function (a, b2, d) { return [a + len, b2, d]; })); return m; };
+      [['x', '#e5484d', DFM.ax], ['y', '#30a46c', DFM.ay], ['z', '#3e7bfa', DFM.az]].forEach(function (A) {
+        if (act && act !== A[2]) return;
+        var st = A[0] === 'x' ? [Ps[0] + gap, Ps[1], Ps[2]] : A[0] === 'y' ? [Ps[0], Ps[1] + gap, Ps[2]] : [Ps[0], Ps[1], Ps[2] + gap];
+        var mk = function (k) { var m = along(arrow(unit * 0.3 * k, unit * 0.95 * k, unit * 2.2), A[0]); return tr(m, st[0], st[1], st[2]); };
+        items.push({ mesh: mk(1), pick: mk(3), color: A[1], id: A[2], alpha: 1 });
+      });
+    }
+    return items;
+  }
+  function dfmDown(id, x, y) {
+    var s = dfmShape(); if (!s) return false;
+    var c = s.cage;
+    if (id >= DFM.base && id < DFM.base + c.n * c.n * c.n) {
+      var q = id - DFM.base; S.deform.pt = q;
+      var P = dfmPos(c, q), r = viewer.ray(x, y), nrm = [-r.d[0], -r.d[1], -r.d[2]], h = planeHit(x, y, P, nrm);
+      snapshot();
+      dfmDrag = { mode: 'free', q: q, s: s, d0: c.d[q].slice(), P: P, n: nrm, h0: h, moved: false };
+      renderPanel(); draw3d(true); return true;
+    }
+    if ((id === DFM.ax || id === DFM.ay || id === DFM.az) && S.deform.pt != null) {
+      var q2 = S.deform.pt, P2 = dfmPos(c, q2), u = id === DFM.ax ? [1, 0, 0] : id === DFM.ay ? [0, 1, 0] : [0, 0, 1];
+      snapshot();
+      dfmDrag = { mode: id, q: q2, s: s, d0: c.d[q2].slice(), P: P2, u: u, s0: axisParam(P2, u, x, y), moved: false };
+      draw3d(true); return true;
+    }
+    return false;
+  }
+  function dfmMove(x, y) {
+    var D = dfmDrag, c = D.s.cage, nd = D.d0.slice();
+    if (D.mode === 'free') {
+      var h = planeHit(x, y, D.P, D.n); if (!h || !D.h0) return;
+      for (var k = 0; k < 3; k++) nd[k] = Math.round((D.d0[k] + h[k] - D.h0[k]) * 10) / 10;
+    } else {
+      var sp = axisParam(D.P, D.u, x, y); if (sp == null || D.s0 == null) return;
+      var a = D.u[0] ? 0 : D.u[1] ? 1 : 2; nd[a] = Math.round((D.d0[a] + sp - D.s0) * 10) / 10;
+    }
+    dfmSet(D.s, D.q, nd); cageRun(D.s); D.moved = true;
+    var d = c.d[D.q];
+    gzLabel('Point moved X ' + fmt(d[0], 1) + ', Y ' + fmt(d[1], 1) + ', Z ' + fmt(d[2], 1) + ' mm');
+    draw3d(true, true);
+  }
+  function dfmEnd() {
+    var D = dfmDrag; dfmDrag = null; if (!D) return;
+    if (!D.moved) undoStack.pop();
+    changed(true); renderHud();
   }
   function axisParam(P0, u, x, y) { // where the pointer's ray passes closest to the line P0 + s*u
     var r = viewer.ray(x, y), v = r.d, w0 = [P0[0] - r.o[0], P0[1] - r.o[1], P0[2] - r.o[2]];
@@ -6342,7 +6575,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
   function decEnd() {
     var D = decDrag; decDrag = null; if (!D) return;
-    if (D.moved) { snapshot(); D.d.F = { o: D.o, r: D.d.F.r, u: D.d.F.u, n: D.d.F.n }; D.d.w = D.w; D.d.rot = D.rot; changed(true); }
+    if (D.moved) { snapshot(); D.d.F = { o: D.o, r: D.d.F.r, u: D.d.F.u, n: D.d.F.n }; D.d.w = D.w; D.d.rot = D.rot; var dt = shapeById(D.d.target); if (dt && dt.cage && dt.cage.F0) delete dt.cage.F0[D.d.id]; changed(true); }
     renderHud();
   }
   function nudgeDecal(d, dir) {
@@ -6435,6 +6668,10 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
         renderHud(); draw3d(true); return true;
       }
       var id = viewer.pick(x, y);
+      if (dfmShape()) {
+        if (dfmDown(id, x, y)) return true;
+        if (id === S.deform.id) return false; // in reshape mode the object itself doesn't move: drag turns the view
+      }
       if (id >= 60001 && id <= 60010) return gzStart(id, x, y);
       if (id === DGZ.size || id === DGZ.ring) { var dsel = decalSel(); return dsel ? decStart(id === DGZ.size ? 'size' : 'ring', dsel, x, y) : false; }
       var s = shapeById(id);
@@ -6455,6 +6692,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       if (meas3Drag && meas3) { var mq = surfacePoint(x, y); if (mq && Math.hypot(mq[0] - meas3.a[0], mq[1] - meas3.a[1], mq[2] - meas3.a[2]) > viewer.cam.dist * 0.01) { meas3.b = mq; meas3Drag.moved = true; renderHud(); draw3d(true, true); } return; }
       if (box3) { boxMove(x, y); return; }
       if (decDrag) { decMove(x, y); return; }
+      if (dfmDrag) { dfmMove(x, y); return; }
       if (gzDrag) { gzMove(x, y); return; }
       if (!drag3) return;
       var p = viewer.rayPlaneZ(x, y, drag3.z), s = shapeById(drag3.id);
@@ -6468,6 +6706,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       if (meas3Drag) { if (!meas3Drag.moved && meas3) meas3.b = null; meas3Drag = false; renderHud(); draw3d(true); return; }
       if (box3) { boxEnd(); return; }
       if (decDrag) { decEnd(); return; }
+      if (dfmDrag) { dfmEnd(); return; }
       if (gzDrag) { gzEnd(); return; }
       if (!drag3) { renderHud(); return; }
       if (!drag3.moved) undoStack.pop();
@@ -7414,6 +7653,11 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   var SHP_DEF = { edgeT: 'none', edgeTs: 2, edgeB: 'none', edgeBs: 0.6, flareT: 'none', flareTs: 1.5, flareB: 'none', flareBs: 1.5, M: 3, head: 'csk', nut: false, dir: 'down', fit: 0.2, pitch: 'coarse' };
   function shp(s, k) { return s[k] != null ? s[k] : SHP_DEF[k]; }
   function getPath(p) {
+    if (p.indexOf('dfm.') === 0) {
+      var ds = dfmShape(); if (!ds) return 0; var dc = ds.cage, dk = p.slice(4);
+      if (dk === 'n') return dc.n; if (dk === 'mode') return dc.mode; if (dk === 'mirror') return !!S.deform.mirror;
+      var dq = S.deform.pt; return dq == null ? 0 : Math.round(dc.d[dq]['xyz'.indexOf(dk[1])] * 100) / 100;
+    }
     if (p === 'dec.depth') { var dd = shapeById(S.sel); return dd ? Math.round((dd.layers || 3) * LAYER * 10) / 10 : 0; }
     if (p === 'inlay.depth') return Math.round(S.inlay.layers * LAYER * 10) / 10;
     if (p.indexOf('multi.') === 0) return multiGet(p.slice(6));
@@ -7429,6 +7673,15 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     return p.split('.').reduce(function (o, k) { return o[k]; }, S);
   }
   function setPath(p, v) {
+    if (p.indexOf('dfm.') === 0) {
+      var ds = dfmShape(); if (!ds) return; var dc = ds.cage, dk = p.slice(4);
+      if (dk === 'mirror') { S.deform.mirror = !!v; return; }
+      snapshot();
+      if (dk === 'n') dfmRegrid(ds, +v);
+      else if (dk === 'mode') dc.mode = v === 'curved' ? 'curved' : 'straight';
+      else { var dq = S.deform.pt; if (dq == null) return; var nd = dc.d[dq].slice(); nd['xyz'.indexOf(dk[1])] = +v; dfmSet(ds, dq, nd); }
+      cageRun(ds); return;
+    }
     if (p === 'inlay.depth') { snapshot(); S.inlay.layers = Math.max(1, Math.round(v / LAYER)); return; }
     if (p.indexOf('multi.') === 0) { multiSet(p.slice(6), v); return; }
     if (p.indexOf('dec.') === 0) {
@@ -7537,6 +7790,22 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       h3.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
     });
   }
+  function panelDeform(s) {
+    var c = s.cage, q = S.deform.pt, h = '<h2>Reshape: ' + esc(s.name || ('object ' + s.id)) + '</h2>';
+    h += '<p class="sub">Tap a grid point in 3D, then drag it, or drag one of its arrows to move it in just that direction. The object stretches with it.</p>';
+    h += seg('dfm.n', 'Grid points', [['2', 'Corners'], ['3', '3 × 3 × 3'], ['4', '4 × 4 × 4']]);
+    h += seg('dfm.mode', 'Between points', [['straight', 'Straight'], ['curved', 'Curved']]);
+    h += '<p class="note">' + (c.mode === 'curved' ? 'Curved: the surface bends smoothly through the points, for bulges and rounded shapes.' : 'Straight: flat between the points with a crease at each one, for angles, ramps and wedges.') + '</p>';
+    h += toggle('dfm.mirror', 'Mirror left and right');
+    if (q != null && c.d[q]) {
+      h += '<div class="box"><h3>Point: ' + dfmName(c, q) + '</h3>' + stepper('dfm.dx', 'Moved right (X)', 'mm', 0.5, -500, 500, 1) + stepper('dfm.dy', 'Moved back (Y)', 'mm', 0.5, -500, 500, 1) + stepper('dfm.dz', 'Moved up (Z)', 'mm', 0.5, -500, 500, 1) +
+        '<button class="ghost" data-act="dfm-resetpt">Put this point back</button></div>';
+    } else h += '<p class="note">No point picked yet: tap one of the grid points around the object.</p>';
+    h += '<div class="btns"><button class="ghost" data-act="dfm-reset">Put all points back</button><button class="primary" data-act="dfm-done">Done</button></div>';
+    h += '<p class="note">Done keeps the grid, so you can come back with <b>Change the grid reshape</b>. If the object is later resized or turned, the reshape stays and a new grid starts. <b>Make it final</b> keeps the shape and drops the grid.</p><button class="ghost" data-act="dfm-bake">Make it final</button>';
+    if (c.lift > 0.01) h += '<p class="note">Lifted ' + fmt(c.lift, 1) + ' mm so nothing goes under the plate.</p>';
+    return h;
+  }
   function panelDraw() {
     var s = shapeById(S.sel), h = '';
     if (polyPts.length) {
@@ -7561,6 +7830,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     if (s.kind === 'conn') return panelConn(s);
     if (S.cut && S.cut.id === s.id) return panelCut(s);
     if (s.kind === 'screw') return panelScrew(s);
+    if (dfmShape() === s) return panelDeform(s);
     var b = shapeBox(s);
     var kindName = s.kind === 'mesh' ? 'Imported model' : ({ free: 'Your drawing', line: 'Straight-line shape', rect: 'Rectangle', circle: 'Circle', trace: 'Traced shape' }[s.kind] || 'Shape');
     h += '<h2>' + esc(s.name || kindName) + '</h2>';
@@ -7598,6 +7868,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       (isMesh ? '' : '<p class="note">Tilting turns this shape into a solid model. You can still move, resize and color it.</p>');
     if (isMesh) h += '<div class="field"><span class="lbl">Tip it over (90°)</span><div class="seg" style="grid-template-columns:repeat(2,minmax(0,1fr))"><button data-act="tipx">Forward</button><button data-act="tipy">Sideways</button></div></div>';
     h += '</div>';
+    if (!isHole) h += '<div class="box"><h3>Reshape with grid points</h3><p class="note">Puts a grid of points around the object. Drag any point and the object stretches with it: lean, taper, wedge, bulge or pinch. Works on drawn and imported objects.</p><button class="ghost" data-act="dfm-start">' + (cageLive(s) && !cageIsZero(s.cage) ? 'Change the grid reshape' : 'Start reshaping') + '</button></div>';
     if (S.plates.length > 1) h += '<div class="box"><h3>Plate</h3><p class="note">Moves this whole part (everything joined to it) to another plate.</p><div class="field"><select data-moveplate="1" aria-label="Move to plate"><option value="">Move to plate…</option>' +
       S.plates.filter(function (p) { return p.id !== S.plate; }).map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('') + '</select></div></div>';
     if (!isHole) h += '<div class="box"><h3>Screw hole</h3>' + seg('screw.M', 'Size', [['2','M2'],['2.5','M2.5'],['3','M3'],['4','M4'],['5','M5'],['6','M6'],['8','M8']]) + seg('screw.head', 'Head', [['flat', 'Plain'], ['csk', 'Sunken'], ['cbore', 'Bore'], ['pilot', 'Pilot'], ['thread', 'Threaded']]) + (S.screw.head === 'pilot' ? '<p class="note">A pilot hole is smaller than the screw, so a bought screw cuts its own threads in the plastic.</p>' : S.screw.head === 'thread' ? seg('screw.pitch', 'Threads', [['coarse', 'Coarse (prints best)'], ['iso', 'Metric (fits metal)']]) + seg('screw.fit', 'Thread fit', [['0.1', 'Snug'], ['0.2', 'Normal'], ['0.3', 'Loose']]) + '<p class="note">Threads made in the hole, to match the bolts from Make a bolt. Use the same threads and fit on both.</p>' : toggle('screw.nut', 'Hex nut pocket at the far end')) + seg('screw.dir', 'Head on which face', [['down', 'Top'], ['up', 'Bottom'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right']]) + '<button class="ghost" data-act="add-screw">Add screw hole</button></div>';
@@ -7921,6 +8192,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       h = '<div class="hint">' + ({ measure: measure ? 'Measured ' + fmt(Math.hypot(measure.b[0] - measure.a[0], measure.b[1] - measure.a[1]), 1) + ' mm  (X ' + fmt(Math.abs(measure.b[0] - measure.a[0]), 1) + ', Y ' + fmt(Math.abs(measure.b[1] - measure.a[1]), 1) + ') · drag again to re-measure' : 'Measure: drag from one point to another. It snaps to corners and edges.', pen: 'Pen: draw an outline', line: 'Lines: tap each corner', rect: 'Rectangle: drag corner to corner', circle: 'Circle: drag from the center out', select: 'Select: tap a shape, drag to move it' }[S.tool]) + '</div>';
     } else if (measure3On()) {
       h = '<div class="hint">' + measure3Text() + '</div>';
+    } else if (dfmShape()) {
+      h = '<div class="hudbar" style="width:auto;padding:8px 8px 8px 16px"><span style="font-weight:600">Reshape: tap a grid point, drag it or its arrows · drag the object or empty space to look around</span><button class="primary" data-act="dfm-done">Done</button></div>';
     } else if (S.tab === 'draw' && S.view3d && S.placing) {
       h = '<div class="hudbar" style="width:auto;padding:8px 8px 8px 16px"><span style="font-weight:600">Tap the spot on the object where the inlay goes</span><button class="ghost" data-act="place-cancel">Cancel</button></div>';
     } else if (S.tab === 'draw' && S.view3d) {
@@ -7974,6 +8247,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     if (path === 'trace.ncol' && traceSess) { S.traceNcol = traceSess.ncol; persist(); }
     if (path.indexOf('cut.') === 0) { if (S.view3d) draw3d(true); var ci = document.querySelector('[data-range="cut.pos"]'); if (ci && path !== 'cut.pos-live') ci.value = S.cut.pos; var cn = document.querySelector('[data-num="cut.pos"]'); if (cn) cn.value = fmt(S.cut.pos, 1); return; }
     if (path.indexOf('cn.') === 0) { var cc = shapeById(S.sel); if (cc && cc.kind === 'conn') { var cg = connGeom(cc); if (cg.move) moveObj(shapeById(cc.b), cg.move); } changed(true); return; }
+    if (path === 'dfm.mirror') { draw3d(true); return; }
+    if (path.indexOf('dfm.') === 0) { changed(true); return; }
     if (path.indexOf('sel.') === 0 || path.indexOf('shp.') === 0 || path.indexOf('scr.') === 0 || path.indexOf('dec.') === 0 || path.indexOf('multi.') === 0) { changed(true); return; }
     if (path.indexOf('hinge.') === 0) { if (path !== 'hinge.angle') hingeCache = null; persist(); update3d(true); return; }
     if (path.indexOf('trace.') === 0) { runTrace(); return; }
@@ -8098,6 +8373,11 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
       case 'add-box': addSolid('rect'); break;
       case 'add-jar': jarDialog(); break;
       case 'add-bolt': boltDialog(); break;
+      case 'dfm-start': dfmStart(shapeById(S.sel)); break;
+      case 'dfm-done': { var dd0 = dfmShape(); if (dd0 && cageIsZero(dd0.cage)) delete dd0.cage; S.deform = null; changed(true); renderHud(); break; }
+      case 'dfm-bake': { var dd1 = dfmShape(); if (dd1) { snapshot(); delete dd1.cage; cageCache.delete(dd1.id); } S.deform = null; changed(true); renderHud(); toast('Shape kept. The grid is gone.'); break; }
+      case 'dfm-reset': { var dd2 = dfmShape(); if (dd2) { snapshot(); dd2.cage.d = cageZeros(dd2.cage.n); cageRun(dd2); changed(true); } break; }
+      case 'dfm-resetpt': { var dd3 = dfmShape(); if (dd3 && S.deform.pt != null) { snapshot(); dfmSet(dd3, S.deform.pt, [0, 0, 0]); cageRun(dd3); changed(true); } break; }
       case 'add-sphere': sphereDialog(); break;
       case 'vars': varsDialog(); break;
       case 'printer': printerDialog(); break;
@@ -8660,7 +8940,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   renderPanel();
   requestAnimationFrame(function () { size2d(); if (GS().length) fit2d(G.bbox(GS().map(outline))); render2d(); });
   if (!viewer.ok) toast('3D preview is not available on this device. Drawing and saving still work.', 6000);
-  window.__toS = toS; window.__inlayRegs = function () { return inlayRegions(); }; window.__viewer = viewer; window.__ps = { S: S, G: G, connGeom: function (c) { return connGeom(c); }, loadProject: function (d) { return loadProject(d); }, meshShape: function (m, n) { return meshShape(m, n); }, render2d: render2d, update3d: update3d, inlayMeshes: inlayMeshes, buildHinge: buildHinge, drawPartMesh: drawPartMesh, drawParts: drawParts, addShape: addShape, changed: changed, partGroups: function () { return partGroups(); }, cutList: function (g) { return cutList(g); }, shapesJson: function () { return shapesJson(); }, writeStore: function () { writeStore(); }, draw3dFast: function () { draw3d(true, true); }, mapShape: function (s, f) { mapShape(s, f); } };
+  window.__toS = toS; window.__inlayRegs = function () { return inlayRegions(); }; window.__viewer = viewer; window.__ps = { S: S, G: G, connGeom: function (c) { return connGeom(c); }, loadProject: function (d) { return loadProject(d); }, meshShape: function (m, n) { return meshShape(m, n); }, render2d: render2d, update3d: update3d, inlayMeshes: inlayMeshes, buildHinge: buildHinge, drawPartMesh: drawPartMesh, drawParts: drawParts, addShape: addShape, changed: changed, partGroups: function () { return partGroups(); }, cutList: function (g) { return cutList(g); }, shapesJson: function () { return shapesJson(); }, writeStore: function () { writeStore(); }, draw3dFast: function () { draw3d(true, true); }, mapShape: function (s, f) { mapShape(s, f); }, viewer: viewer, renderPanel: function () { renderPanel(); } };
 })();
 
 </script>
