@@ -1471,15 +1471,15 @@ var G = (function () {
     var v = m.v, nV = v.length / 3, F = m.f, fc = m.fc, out = new Mesh(), d = new Float64Array(nV), i;
     out.v = v.slice();
     for (i = 0; i < nV; i++) { var q = v[i * 3 + ax] - val; d[i] = Math.abs(q) < 1e-7 ? 0 : q; }
-    var memo = new Map(), of = [], ofc = fc ? [] : null;
+    var memo = new Map(), of = [], ofc = fc ? [] : null, tg = m.tag, otg = tg ? [] : null; // tag: which piece each triangle belongs to
     var cut = function (a, b) {
       var key = a < b ? a * nV + b : b * nV + a, hit = memo.get(key); if (hit != null) return hit;
       var t = d[a] / (d[a] - d[b]), x = v[a * 3] + (v[b * 3] - v[a * 3]) * t, y = v[a * 3 + 1] + (v[b * 3 + 1] - v[a * 3 + 1]) * t, z = v[a * 3 + 2] + (v[b * 3 + 2] - v[a * 3 + 2]) * t;
       var p = [x, y, z]; p[ax] = val; var k = out.addV(p[0], p[1], p[2]); memo.set(key, k); return k;
     };
-    var put = function (a, b, c, col) { of.push(a, b, c); if (ofc) ofc.push(col); };
+    var tag = 0, put = function (a, b, c, col) { of.push(a, b, c); if (ofc) ofc.push(col); if (otg) otg.push(tag); };
     for (var t = 0; t < F.length; t += 3) {
-      var a = F[t], b = F[t + 1], c = F[t + 2], col = fc ? fc[t / 3] : 0;
+      var a = F[t], b = F[t + 1], c = F[t + 2], col = fc ? fc[t / 3] : 0; if (tg) tag = tg[t / 3];
       var sa = Math.sign(d[a]), sb = Math.sign(d[b]), sc = Math.sign(d[c]);
       if (!((sa > 0 || sb > 0 || sc > 0) && (sa < 0 || sb < 0 || sc < 0))) { put(a, b, c, col); continue; }
       // turn the corners round (keeping the facing) so the odd one out comes first
@@ -1490,7 +1490,7 @@ var G = (function () {
       if (sg[st] === 0) { var x = cut(B, C); put(A, B, x, col); put(A, x, C, col); }
       else { var xb = cut(A, B), xc = cut(A, C); put(A, xb, xc, col); put(xb, B, C, col); put(xb, C, xc, col); }
     }
-    out.f = of; if (ofc) out.fc = ofc;
+    out.f = of; if (ofc) out.fc = ofc; if (otg) out.tag = otg;
     return out;
   }
   // cage: {n (points per side), mode 'straight'|'curved', box [x0,y0,z0,x1,y1,z1], d: [[dx,dy,dz]] for i + n*(j + n*k)}
@@ -1501,7 +1501,8 @@ var G = (function () {
       var k = (n - 1) * per;
       for (var q = 1; q < k; q++) out = slicePlane(out, ax, lo + L * q / k);
     }
-    return out === m ? m.clone() : out;
+    if (out === m) { out = m.clone(); if (m.tag) out.tag = m.tag.slice(); }
+    return out;
   }
   function cageW(t, n, curved) { // [[node, weight]] along one axis
     var s = Math.max(0, Math.min(1, t)) * (n - 1), i0 = Math.min(n - 2, Math.floor(s)), f = s - i0;
@@ -1524,7 +1525,7 @@ var G = (function () {
   function cageApply(sliced, cage) {
     var m = new Mesh(), v = sliced.v, nv = new Array(v.length);
     for (var i = 0; i < v.length; i += 3) { var o = cageMove(cage, v[i], v[i + 1], v[i + 2]); nv[i] = v[i] + o[0]; nv[i + 1] = v[i + 1] + o[1]; nv[i + 2] = v[i + 2] + o[2]; }
-    m.v = nv; m.f = sliced.f.slice(); if (sliced.fc) m.fc = sliced.fc.slice();
+    m.v = nv; m.f = sliced.f.slice(); if (sliced.fc) m.fc = sliced.fc.slice(); if (sliced.tag) m.tag = sliced.tag;
     return m;
   }
   function cageFrame(cage, F) { // carry an inlay's place on the surface (point + its three directions) through the cage
@@ -3723,7 +3724,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.45';
+  var VERSION = '1.46';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -3946,11 +3947,28 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function meshKey(m) { var v = m.v, n = v.length; return n + ':' + m.f.length + ':' + v[0] + ':' + v[n >> 1] + ':' + v[n - 1]; }
   function cageZeros(n) { var d = []; for (var i = 0; i < n * n * n; i++) d.push([0, 0, 0]); return d; }
   function cageIsZero(c) { return c.d.every(function (p) { return !p[0] && !p[1] && !p[2]; }); }
-  function cageBase(c) { var m = new G.Mesh(); m.v = c.base.v; m.f = c.base.f; if (c.base.fc) m.fc = c.base.fc; return m; }
+  function cageBase(c) {
+    var m = new G.Mesh(); m.v = c.base.v; m.f = c.base.f; if (c.base.fc) m.fc = c.base.fc;
+    if (c.base.pieces) { var tg = new Array(m.f.length / 3).fill(0); c.base.pieces.forEach(function (r, i) { for (var t = r.start; t < r.start + r.n && t < tg.length; t++) tg[t] = i; }); m.tag = tg; }
+    return m;
+  }
+  function piecesFrom(c, m) { // a combined object's colored pieces are runs of triangles: find where each run ended up
+    var P = c.base.pieces; if (!P) return null;
+    var out = P.map(function (r) { return { fil: r.fil, start: -1, n: 0 }; }), tg = m.tag;
+    if (!tg) return P.map(function (r) { return Object.assign({}, r); });
+    for (var t = 0; t < tg.length; t++) { var o = out[tg[t]]; if (o.start < 0) o.start = t; o.n++; }
+    return out.filter(function (o) { return o.n; });
+  }
+  function piecesBroken(s) { return Array.isArray(s.pieces) && s.pieces.length && s.mesh && s.pieces.reduce(function (a, r) { return a + r.n; }, 0) !== s.mesh.f.length / 3; }
+  function cageFixPieces(s) { // reshaped before 1.46: the pieces still pointed at the triangles from before the reshape
+    var c = s.cage; if (!c) return;
+    if (!c.base.pieces && s.pieces.reduce(function (a, r) { return a + r.n; }, 0) === c.base.f.length / 3) c.base.pieces = s.pieces.map(function (r) { return Object.assign({}, r); });
+    if (c.base.pieces) cageRun(s);
+  }
   function cageNew(s, n) {
     var b = meshOf(s).bounds(), F0 = {};
     decalsOn(s.id).forEach(function (d) { if (d.F) F0[d.id] = d.F; });
-    return { n: n || 3, mode: 'straight', box: b, d: cageZeros(n || 3), base: { v: s.mesh.v, f: s.mesh.f, fc: s.mesh.fc }, F0: F0, sig: meshKey(s.mesh), lift: 0 };
+    return { n: n || 3, mode: 'straight', box: b, d: cageZeros(n || 3), base: { v: s.mesh.v, f: s.mesh.f, fc: s.mesh.fc, pieces: Array.isArray(s.pieces) ? s.pieces.map(function (r) { return Object.assign({}, r); }) : undefined }, F0: F0, sig: meshKey(s.mesh), lift: 0 };
   }
   function cageRun(s) {
     var c = s.cage, base = cageBase(c), out;
@@ -3964,6 +3982,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     var floor = Math.min(0, c.box[2]), lift = lo < floor ? floor - lo : 0; // keep it from going under the plate
     if (lift) for (i = 2; i < v.length; i += 3) v[i] += lift;
     s.mesh = { v: v, f: out.f, fc: out.fc };
+    var pcs = piecesFrom(c, out); if (pcs) s.pieces = pcs;
     decalsOn(s.id).forEach(function (d) { var F0 = c.F0 && c.F0[d.id]; if (!F0 || !d.F) return; var F = G.cageFrame(c, F0); F.o[2] += lift; d.F = F; });
     c.lift = lift; refreshSilhouette(s); c.sig = meshKey(s.mesh);
   }
@@ -3971,7 +3990,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     var c = s.cage; if (!c) return;
     var v = c.base.v, nv = new Array(v.length);
     for (var i = 0; i < v.length; i += 3) { nv[i] = v[i] + dx; nv[i + 1] = v[i + 1] + dy; nv[i + 2] = v[i + 2] + dz; }
-    c.base = { v: nv, f: c.base.f, fc: c.base.fc };
+    c.base = { v: nv, f: c.base.f, fc: c.base.fc, pieces: c.base.pieces };
     c.box = [c.box[0] + dx, c.box[1] + dy, c.box[2] + dz, c.box[3] + dx, c.box[4] + dy, c.box[5] + dz];
     Object.keys(c.F0 || {}).forEach(function (k) { var F = c.F0[k]; c.F0[k] = { o: [F.o[0] + dx, F.o[1] + dy, F.o[2] + dz], r: F.r, u: F.u, n: F.n }; });
     c.sig = meshKey(s.mesh);
@@ -5935,6 +5954,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   // a combined object keeps each color as its own closed piece inside one mesh (fc = that piece's filament, 0 = the object's own)
   // the pieces are kept as runs of triangles (s.pieces), so painted colors inside a piece are left alone
   function splitCompound(s) {
+    if (s.cage && piecesBroken(s)) cageFixPieces(s);
     var m = s.mesh, base = filOf(s), runs = s.pieces;
     if (!runs || !runs.length) { // older data: one run per color
       runs = []; for (var q = 0; q < m.f.length / 3; q++) { var c = (m.fc && m.fc[q]) || base, last = runs[runs.length - 1]; if (last && last.fil === c) last.n++; else runs.push({ fil: c, start: q, n: 1 }); }

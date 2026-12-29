@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.45.** Tap **?** in the app to see which version you have.
+**Version 1.46.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -87,7 +87,7 @@ Type exact numbers in the panel, or drag handles in the view; both stay in step.
   - **Mirror left and right** moves the matching point on the other side too.
   - **Put this point back**, **Put all points back**, and Undo work as you'd expect. Dragging the object or empty space turns the view, so the object doesn't move by accident.
   - **Done** leaves the mode but keeps the grid; **Change the grid reshape** brings it back, and the grid moves with the object. If you resize or turn the object later, the reshape stays and a new grid starts. **Make it final** keeps the shape and drops the grid.
-  - It works on drawn and imported objects. If a point pushes part of it under the plate, the whole object is lifted to sit on the plate. Inlays move with the reshape; screw holes and hole shapes don't, so add those after reshaping. A 4 × 4 × 4 Curved grid on a big imported model can take a second or two the first time.
+  - It works on drawn, imported and combined objects (each color stays its own piece). If a point pushes part of it under the plate, the whole object is lifted to sit on the plate. Inlays move with the reshape; screw holes and hole shapes don't, so add those after reshaping. A 4 × 4 × 4 Curved grid on a big imported model can take a second or two the first time.
 
 **Handles in 2D**
 
