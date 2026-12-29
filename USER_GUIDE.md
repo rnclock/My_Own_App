@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.43.** Tap **?** in the app to see which version you have.
+**Version 1.44.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -98,7 +98,7 @@ Type exact numbers in the panel, or drag handles in the view; both stay in step.
 | Yellow corner cube | Scales everything evenly |
 | Orange ring | Turns the object, in 5° steps |
 
-The exact value shows at the bottom of the view while you drag. The arrows start just outside the object, and the handles are see-through until you use one; while you drag, only that handle shows. Set **3D handles** to **Normal**, **Small** or **Off** in the panel when nothing is selected. In 3D, **+ Box** and **+ Cylinder** add 20 mm shapes where you're looking.
+The exact value shows at the bottom of the view while you drag. The arrows start just outside the object, and the handles are see-through until you use one; while you drag, only that handle shows. Set **3D handles** to **Normal**, **Small** or **Off** in the panel when nothing is selected. In 3D, **+ Box** and **+ Cylinder** add 20 mm shapes where you're looking. Circles and cylinders stay smooth at any size: the round side always gets enough points for its real size, so you won't see flat strips after making one bigger.
 
 **Named sizes.** Give a size a name once and let parts follow it:
 
