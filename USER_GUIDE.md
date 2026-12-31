@@ -1,6 +1,6 @@
 # PrintSketch user guide
 
-**Version 1.47.** Tap **?** in the app to see which version you have.
+**Version 1.48.** Tap **?** in the app to see which version you have.
 
 ## Installing PrintSketch
 
@@ -495,6 +495,8 @@ In Bambu Studio each separate part comes in as **its own object** you can move o
 **Naming your file.** Every save asks for a **File name**, already filled in from the part's name, its group, the plate or the project. That name is used for the file and for the object in Bambu Studio.
 
 **Your work is remembered.** PrintSketch keeps your current work on the device, even big imported models, and brings it back when you return to the page. It can be lost if you clear Chrome's browsing data, so still use **Project → Save project** for anything you care about.
+
+**Big models and memory.** With detailed models, undo keeps as many steps as fit in about 200 MB (at least 3), dropping the oldest first; small projects still get 60 steps. If the graphics card resets (this happens more on some laptops), the 3D view draws itself again and shows a short message.
 
 **From the tablet to the PC**
 

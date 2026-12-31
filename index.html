@@ -3410,12 +3410,31 @@ if (typeof module !== 'undefined') module.exports = G;
 <script>
 /* Minimal WebGL viewer with orbit / pinch controls. Z is up. */
 function Viewer(canvas) {
-  var gl = canvas.getContext('webgl', { antialias: true, preserveDrawingBuffer: true }) || canvas.getContext('experimental-webgl');
+  // no preserveDrawingBuffer: nothing reads the picture back, and keeping a spare copy of every frame costs graphics memory
+  var gl = canvas.getContext('webgl', { antialias: true }) || canvas.getContext('experimental-webgl');
   this.ok = !!gl;
   this.canvas = canvas; this.gl = gl;
   this.items = []; this.lines = null;
   this.cam = { tx: 0, ty: 0, tz: 0, dist: 300, yaw: -Math.PI / 3, pitch: 0.6 };
   if (!gl) return;
+  this._initGL();
+  this.setBed(256);
+  this._controls();
+  /* the graphics driver can reset (more often on some laptops): keep the canvas, rebuild everything on the card, redraw */
+  var self = this;
+  this.lost = false;
+  canvas.addEventListener('webglcontextlost', function (e) { e.preventDefault(); self.lost = true; });
+  canvas.addEventListener('webglcontextrestored', function () {
+    self.lost = false;
+    self._drawCache = self._pickCache = self._live = self.fbo = null; self.fboW = self.fboH = 0;
+    self.items = []; self.pickItems = [];
+    self._initGL();
+    self.setBed(self.bedSize || 256, self.bedDepth);
+    if (self.onRestore) self.onRestore();
+  });
+}
+Viewer.prototype._initGL = function () {
+  var gl = this.gl;
   var vs = 'attribute vec3 p;attribute vec3 n;uniform mat4 mvp;varying vec3 vn;void main(){vn=n;gl_Position=mvp*vec4(p,1.0);}';
   var fs = 'precision mediump float;uniform vec3 col;uniform float lit;uniform float alpha;varying vec3 vn;void main(){vec3 N=normalize(vn);' +
     'float d=max(dot(N,normalize(vec3(0.4,-0.6,0.8))),0.0)*0.62+max(dot(N,normalize(vec3(-0.6,0.5,0.3))),0.0)*0.22+0.3;' +
@@ -3427,9 +3446,7 @@ function Viewer(canvas) {
   this.loc = { p: gl.getAttribLocation(pr, 'p'), n: gl.getAttribLocation(pr, 'n'), mvp: gl.getUniformLocation(pr, 'mvp'), col: gl.getUniformLocation(pr, 'col'), lit: gl.getUniformLocation(pr, 'lit'), alpha: gl.getUniformLocation(pr, 'alpha') };
   this.pickItems = [];
   gl.enable(gl.DEPTH_TEST);
-  this.setBed(256);
-  this._controls();
-}
+};
 Viewer.prototype._buf = function (data) { var gl = this.gl, b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };
 Viewer.prototype.setBed = function (size, depth) {
   if (!this.gl) return;
@@ -3489,7 +3506,7 @@ Viewer.prototype._sweep = function () { // free buffers of meshes no longer show
   this._live = keep;
 };
 Viewer.prototype.setItems = function (items, keepCamera) {
-  var gl = this.gl; if (!gl) return;
+  var gl = this.gl; if (!gl || this.lost) return;
   this.items.forEach(function (it) { if (!it.cached) { gl.deleteBuffer(it.pb); gl.deleteBuffer(it.nb); } });
   var self = this;
   this._gen = (this._gen || 0) + 1; this._drawCache = this._drawCache || new WeakMap();
@@ -3522,7 +3539,7 @@ Viewer.prototype._geom = function (m, xf) {
 };
 /* items for tap-picking: [{mesh, id}] */
 Viewer.prototype.setPickItems = function (items) {
-  var gl = this.gl; if (!gl) return;
+  var gl = this.gl; if (!gl || this.lost) return;
   var self = this; this._pickCache = this._pickCache || new WeakMap();
   this.pickItems = items.map(function (it) {
     var m = it.mesh;
@@ -3549,7 +3566,7 @@ Viewer.prototype._mvp = function () {
   return { mvp: mul(proj, view), eye: eye };
 };
 Viewer.prototype.pick = function (x, y) {
-  var gl = this.gl; if (!gl || !this.pickItems.length) return 0;
+  var gl = this.gl; if (!gl || this.lost || !this.pickItems.length) return 0;
   this.resize();
   var c = this.canvas, w = c.width, h = c.height;
   if (!this.fbo || this.fboW !== w || this.fboH !== h) {
@@ -3630,7 +3647,7 @@ Viewer.prototype.resize = function () {
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
 };
 Viewer.prototype.draw = function () {
-  var gl = this.gl; if (!gl) return;
+  var gl = this.gl; if (!gl || this.lost) return;
   this.resize();
   var c = this.canvas;
   gl.viewport(0, 0, c.width, c.height);
@@ -3747,7 +3764,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     inlay: { base: 'plate', baseId: null, plate: { w: 80, h: 50, r: 6 }, src: 'text', srcId: null, text: 'HELLO', w: 56, rot: 0, x: 0, y: 0, T: 4, mode: 'flush', layers: 3, colA: '#9aa0aa', colB: '#f5a04a' },
     hinge: { W: 80, D: 50, H: 30, wall: 2, corner: 3, type: 'pip', knuckles: 5, clr: 0.3, pin: 'fil', pinD: 1.75, lip: true, angle: 0 }
   };
-  var VERSION = '1.47';
+  var VERSION = '1.48';
   var undoStack = [];
   function load() {
     try { applySaved(JSON.parse(localStorage.getItem('printsketch-v1') || 'null')); } catch (e) { }
@@ -3776,10 +3793,33 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   }
   function idbPut(val) { return idb().then(function (db) { return new Promise(function (ok, no) { var tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(val, 'state'); tx.oncomplete = ok; tx.onerror = function () { no(tx.error); }; }); }); }
   function idbGet() { return idb().then(function (db) { return new Promise(function (ok, no) { var rq = db.transaction('kv').objectStore('kv').get('state'); rq.onsuccess = function () { ok(rq.result); }; rq.onerror = function () { no(rq.error); }; }); }); }
+  function storeSettings() {
+    return { nextId: S.nextId, T: S.T, inlay: S.inlay, hinge: S.hinge, fingerDraw: S.fingerDraw, lock: S.lock, wall: S.wall, floorT: S.floorT, projectName: S.projectName, filaments: S.filaments, fil: S.fil, plates: S.plates, plate: S.plate, groupNames: S.groupNames, vars: S.vars, printer: S.printer, fitBoth: S.fitBoth, snap: S.snap, handles: S.handles, openLine: S.openLine, lineW: S.lineW, stand: S.stand, loft: S.loft, lid: S.lid, screw: S.screw, bolt: S.bolt, jar: S.jar, rep: S.rep, traceKeep: S.traceKeep, traceNcol: S.traceNcol };
+  }
+  function bigCount() { // how many numbers the models hold
+    var n = 0; S.shapes.forEach(function (sh) { if (sh.mesh) n += sh.mesh.v.length + sh.mesh.f.length; if (sh.cage && sh.cage.base) n += sh.cage.base.v.length + sh.cage.base.f.length; }); return n;
+  }
+  /* Big work goes to the browser's database without turning the models into text: the numbers are stored as compact
+     binary arrays, which takes a fraction of the memory (the text of a detailed model could be 100 MB or more). */
+  function writeStoreBig(stamp) {
+    var arrs = [], o = storeSettings(); o.shapes = S.shapes.map(cleanShape);
+    var meta = JSON.stringify(o, function (k, v) {
+      if ((k === 'v' || k === 'f') && Array.isArray(v) && v.length > 3000 && typeof v[0] === 'number') { arrs.push(Float64Array.from(v)); return '@@A' + (arrs.length - 1); }
+      return v;
+    });
+    try { localStorage.removeItem('printsketch-v1'); localStorage.setItem('printsketch-big', String(stamp)); } catch (e2) { }
+    idbPut({ t: stamp, v2: true, meta: meta, arrs: arrs }).then(function () { storeWarned = false; }).catch(function () {
+      if (!storeWarned) { storeWarned = true; toast('Your work is too big for the app to remember after you close it. Save it with Project → Save project before you leave.', 7000); }
+    });
+  }
+  function readStoreBig(rec) {
+    return JSON.parse(rec.meta, function (k, v) { return typeof v === 'string' && v.indexOf('@@A') === 0 && rec.arrs[+v.slice(3)] ? Array.from(rec.arrs[+v.slice(3)]) : v; });
+  }
   function writeStore() {
     saveTimer = null;
     var data, stamp = Date.now();
-    try { data = JSON.stringify({ shapes: '@@SHAPES@@', nextId: S.nextId, T: S.T, inlay: S.inlay, hinge: S.hinge, fingerDraw: S.fingerDraw, lock: S.lock, wall: S.wall, floorT: S.floorT, projectName: S.projectName, filaments: S.filaments, fil: S.fil, plates: S.plates, plate: S.plate, groupNames: S.groupNames, vars: S.vars, printer: S.printer, fitBoth: S.fitBoth, snap: S.snap, handles: S.handles, openLine: S.openLine, lineW: S.lineW, stand: S.stand, loft: S.loft, lid: S.lid, screw: S.screw, bolt: S.bolt, jar: S.jar, rep: S.rep, traceKeep: S.traceKeep, traceNcol: S.traceNcol }).replace('"@@SHAPES@@"', shapesJson()); } catch (e) { return; }
+    if (bigCount() > 3e5) { try { writeStoreBig(stamp); } catch (e) { } return; }
+    try { var st = storeSettings(); st.shapes = '@@SHAPES@@'; data = JSON.stringify(st).replace('"@@SHAPES@@"', shapesJson()); } catch (e) { return; }
     try {
       if (data.length > 4.5e6) throw new Error('too big for the quick store');
       localStorage.setItem('printsketch-v1', data); localStorage.removeItem('printsketch-big'); storeWarned = false;
@@ -3792,18 +3832,19 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     }
   }
   /* the big model data of each object is turned into text once and reused until that model changes */
-  var jsonCache = new WeakMap();
-  function bigJson(o) {
+  var jsonCache = new Map(); // object id + field -> the latest text only (a WeakMap kept the text of every model undo still held)
+  function bigJson(o, key) {
     if (!o || typeof o !== 'object') return JSON.stringify(o);
-    var c = jsonCache.get(o);
-    if (c && c.v === o.v && c.f === o.f && c.fc === o.fc) return c.s;
-    var s = JSON.stringify(o); jsonCache.set(o, { v: o.v, f: o.f, fc: o.fc, s: s }); return s;
+    var c = key && jsonCache.get(key);
+    if (c && c.o === o && c.v === o.v && c.f === o.f && c.fc === o.fc) return c.s;
+    var s = JSON.stringify(o); if (key) jsonCache.set(key, { o: o, v: o.v, f: o.f, fc: o.fc, s: s }); return s;
   }
   var BIG = ['mesh', 'texBase', 'sil'];
   function shapesJson() {
+    if (jsonCache.size > S.shapes.length * 3 + 12) { var ids = {}; S.shapes.forEach(function (sh) { BIG.forEach(function (k) { ids[sh.id + k] = 1; }); }); Array.from(jsonCache.keys()).forEach(function (k) { if (!ids[k]) jsonCache.delete(k); }); }
     return '[' + S.shapes.map(function (s) {
       var o = cleanShape(s), parts = [];
-      BIG.forEach(function (k) { if (o[k] && typeof o[k] === 'object') { parts.push('"' + k + '":' + bigJson(o[k])); delete o[k]; } });
+      BIG.forEach(function (k) { if (o[k] && typeof o[k] === 'object') { parts.push('"' + k + '":' + bigJson(o[k], s.id + k)); delete o[k]; } });
       var j = JSON.stringify(o);
       return parts.length ? j.slice(0, -1) + (j.length > 2 ? ',' : '') + parts.join(',') + '}' : j;
     }).join(',') + ']';
@@ -3812,7 +3853,24 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   function copyCage(c) { return Object.assign({}, c, { box: c.box.slice(), d: c.d.map(function (p) { return p.slice(); }), F0: Object.assign({}, c.F0 || {}) }); } // the base mesh is never changed in place, so it's shared
   var redoStack = [];
   var snapLock = false;
-  function snapshot() { if (snapLock) return; undoStack.push(S.shapes.map(cleanShape)); if (undoStack.length > 60) undoStack.shift(); redoStack = []; }
+  function snapshot() { if (snapLock) return; undoStack.push(S.shapes.map(cleanShape)); if (undoStack.length > 60) undoStack.shift(); redoStack = []; trimUndo(); }
+  /* Undo keeps whole copies of models that changed (a cut, a tilt, a reshape...). With big models that adds up fast and
+     can crash the tab, so the oldest steps go once the copies the current work doesn't use pass a memory budget. */
+  var UNDO_BUDGET = 24e6; // numbers, about 200 MB
+  function undoWeight() {
+    var live = new Set(), seen = new Set(), total = 0;
+    var arrs = function (sh, f) { if (sh.mesh) { f(sh.mesh.v); f(sh.mesh.f); } if (sh.cage && sh.cage.base) { f(sh.cage.base.v); f(sh.cage.base.f); } };
+    S.shapes.forEach(function (sh) { arrs(sh, function (a) { if (a) live.add(a); }); });
+    var per = function (st) { var w = 0; st.forEach(function (sh) { arrs(sh, function (a) { if (a && !live.has(a) && !seen.has(a)) { seen.add(a); w += a.length; } }); }); return w; };
+    var ws = undoStack.map(per); redoStack.forEach(function (st) { total += per(st); });
+    ws.forEach(function (w) { total += w; });
+    return { total: total, ws: ws };
+  }
+  function trimUndo() {
+    var u = undoWeight(), total = u.total, i = 0;
+    while (total > UNDO_BUDGET && undoStack.length - i > 3) { total -= u.ws[i]; i++; }
+    if (i) undoStack.splice(0, i);
+  }
   function undo() {
     if (!undoStack.length) return toast('Nothing to undo');
     redoStack.push(S.shapes.map(cleanShape));
@@ -4000,7 +4058,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     if (cageIsZero(c)) out = base.clone();
     else {
       var key = c.n + '|' + c.mode + '|' + meshKey(base) + '|' + c.box.join(','), hit = cageCache.get(s.id), sl = hit && hit.key === key ? hit.sl : null;
-      if (!sl) { sl = G.cageSlice(base, c); cageCache.set(s.id, { key: key, sl: sl }); }
+      if (!sl) { sl = G.cageSlice(base, c); cageCache.clear(); cageCache.set(s.id, { key: key, sl: sl }); } // keep just the one in use
       out = G.cageApply(sl, c);
     }
     var v = out.v, lo = Infinity, i; for (i = 2; i < v.length; i += 3) lo = Math.min(lo, v[i]);
@@ -5206,6 +5264,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
 
   /* ---------------- 3D ---------------- */
   var viewer = new Viewer($('#c3'));
+  viewer.onRestore = function () { update3dIfNeeded(true); toast('The graphics card reset. The 3D view was drawn again.', 3500); };
   viewer.setBed(PR().w, PR().d);
   var hingeCache = null;
   function hingeOpts() {
@@ -8951,8 +9010,8 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
     if (!big) return;
     toast('Opening your last work…', 3000);
     idbGet().then(function (rec) {
-      if (!rec || !rec.data) return;
-      applySaved(JSON.parse(rec.data)); S.sel = null; S.multi = [];
+      if (!rec || !(rec.data || rec.v2)) return;
+      applySaved(rec.v2 ? readStoreBig(rec) : JSON.parse(rec.data)); S.sel = null; S.multi = [];
       gmCache.clear(); renderPanel(); size2d(); if (GS().length) fit2d(G.bbox(GS().map(outline))); render2d(); update3dIfNeeded(false);
       toast('Your last work is back.', 2500);
     }).catch(function () { });
@@ -8986,7 +9045,7 @@ function norm(a) { var l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, 
   renderPanel();
   requestAnimationFrame(function () { size2d(); if (GS().length) fit2d(G.bbox(GS().map(outline))); render2d(); });
   if (!viewer.ok) toast('3D preview is not available on this device. Drawing and saving still work.', 6000);
-  window.__toS = toS; window.__inlayRegs = function () { return inlayRegions(); }; window.__viewer = viewer; window.__ps = { S: S, G: G, connGeom: function (c) { return connGeom(c); }, loadProject: function (d) { return loadProject(d); }, meshShape: function (m, n) { return meshShape(m, n); }, render2d: render2d, update3d: update3d, inlayMeshes: inlayMeshes, buildHinge: buildHinge, drawPartMesh: drawPartMesh, drawParts: drawParts, addShape: addShape, changed: changed, partGroups: function () { return partGroups(); }, cutList: function (g) { return cutList(g); }, shapesJson: function () { return shapesJson(); }, writeStore: function () { writeStore(); }, draw3dFast: function () { draw3d(true, true); }, mapShape: function (s, f) { mapShape(s, f); }, viewer: viewer, renderPanel: function () { renderPanel(); } };
+  window.__toS = toS; window.__inlayRegs = function () { return inlayRegions(); }; window.__viewer = viewer; window.__ps = { S: S, G: G, connGeom: function (c) { return connGeom(c); }, loadProject: function (d) { return loadProject(d); }, meshShape: function (m, n) { return meshShape(m, n); }, render2d: render2d, update3d: update3d, inlayMeshes: inlayMeshes, buildHinge: buildHinge, drawPartMesh: drawPartMesh, drawParts: drawParts, addShape: addShape, changed: changed, partGroups: function () { return partGroups(); }, cutList: function (g) { return cutList(g); }, shapesJson: function () { return shapesJson(); }, writeStore: function () { writeStore(); }, draw3dFast: function () { draw3d(true, true); }, mapShape: function (s, f) { mapShape(s, f); }, viewer: viewer, renderPanel: function () { renderPanel(); }, undoInfo: function () { var u = undoWeight(); return { n: undoStack.length, total: u.total }; }, snapshot: function () { snapshot(); } };
 })();
 
 </script>
